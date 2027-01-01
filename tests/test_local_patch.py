@@ -212,7 +212,7 @@ async def test_target_survives_reload():
         return x
     a = ent(None, CookState.COOKING, 46.1); saved = a.extra_restore_state_data
     b = ent(saved, CookState.COOKING); await b.async_added_to_hass()
-    assert b.target_temperature == 46.1
+    assert b.native_target_temperature == 46.1
     d = ent(None, CookState.COOKING); await d.async_added_to_hass()
-    assert d.target_temperature is None and d.extra_restore_state_data.target_temp_c is None
-    i = ent(None, CookState.IDLE); assert i.target_temperature == 56.0
+    assert d.native_target_temperature is None and d.extra_restore_state_data.target_temp_c is None
+    i = ent(None, CookState.IDLE); assert i.native_target_temperature == 56.0

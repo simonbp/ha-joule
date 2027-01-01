@@ -21,6 +21,7 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 
 **Known limits**
 
+- This version needs Home Assistant 2026.11 or later.
 - We have not seen an automatic low-water stop with this version. Do not rely on it for safety.
 - Home Assistant can restart after the timer ends, while the Joule still holds the temperature. Then a "timer finished" automation can run a second time.
 

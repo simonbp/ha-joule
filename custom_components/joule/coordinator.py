@@ -42,7 +42,6 @@ from .const import (
     DEFAULT_IDLE_TIMEOUT,
     DOMAIN,
     EVENT_COOK_COMPLETED,
-    EVENT_LOW_WATER,
     EVENT_WATER_AT_TEMPERATURE,
     HOLD,
     KEEP_COOKING,
@@ -52,32 +51,10 @@ from .const import (
     MIN_TEMP_C,
     NO_PRESSURE_SENSOR,
 )
+from .error_notice import ErrorNotice
 from .errors import joule_errors
 from .reports import REASONS, Reports
 
-# What to do about each fault. Short sentences, one instruction each.
-FAULT_TEXT = {
-    "low_water": "The Joule stopped because the water is low. Add water.",
-    "tipped_over": "The Joule stopped because it tipped over. Stand it up in the water.",
-    "overheating": (
-        "The Joule stopped because it got too hot. It can start again by itself "
-        "when it cools. To keep it off, unplug it. Let it cool for 10 minutes."
-    ),
-    "power_loss": (
-        "The Joule stopped because it lost power. It does not start again by "
-        "itself. Check the food and the plug."
-    ),
-    "stuck_motor": (
-        "The Joule stopped because its motor turned too slowly. Unplug it. "
-        "Clean the impeller. Then try again."
-    ),
-    "bad_motor": (
-        "The Joule stopped because its motor drew too little power. "
-        "Unplug it. If this happens again, stop using it."
-    ),
-}
-
-CAUSE_WAIT = 10.0  # seconds; then warn without a cause
 RESTART_WAIT = 60.0  # seconds for the Joule to come back after a restart
 RESTART_PAUSE = 2.0
 RETRY_INTERVAL = timedelta(seconds=30)
@@ -85,15 +62,6 @@ AUTO_START_PAUSES = (5, 15, 30)  # seconds after each failed try
 REFUSALS_BEFORE_PAIRING = 2  # one could be a mistake
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _duration(time_off: timedelta) -> str:
-    """Return a duration in hours and minutes."""
-    hours, minutes = divmod(max(round(time_off.total_seconds() / 60), 1), 60)
-    parts = [f"{hours} h"] if hours else []
-    if minutes:
-        parts.append(f"{minutes} min")
-    return " ".join(parts)
 
 
 def _degrees(temp_c: float) -> str:
@@ -141,7 +109,6 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         )
 
         self._previous_step: CookState = CookState.IDLE
-        self._previous_low_water: bool = False
         self._was_idle_disconnected: bool = False
         self._idle_timer_cancel: CALLBACK_TYPE | None = None
         self._unsubscribe_client_callbacks: CALLBACK_TYPE | None = None
@@ -150,12 +117,9 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self._unsubscribe_service_call: CALLBACK_TYPE | None = None
         self._unsubscribe_retry: CALLBACK_TYPE | None = None
         self._notification_id: str = f"joule_error_{self.address.replace(':', '_')}"
-        self._notification_active: bool = False
-        self._notification_text: str | None = None
+        self.error_notice = ErrorNotice(self, self._notification_id)
         self.reports = Reports(client, self._handle_reports)
         self._reports_failed = False
-        self._error_at: float | None = None
-        self._error_wait_cancel: CALLBACK_TYPE | None = None
         self._remaining_before = False
         self._auto_start_task: asyncio.Task[None] | None = None
         self._timer_notice_id = f"joule_timer_{self.address.replace(':', '_')}"
@@ -300,15 +264,6 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         )
 
     @property
-    def _finding_cause(self) -> bool:
-        """Return True while an error is new and the Joule can still name it."""
-        return (
-            self._error_at is not None
-            and self.reports.finding_cause
-            and time.monotonic() - self._error_at < CAUSE_WAIT
-        )
-
-    @property
     def low_water(self) -> bool | None:
         """Return True if the water is low, None while the cause is not known.
 
@@ -317,7 +272,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         """
         if not self.data or not self.data.low_water:
             return False
-        if self._finding_cause:
+        if self.error_notice.finding_cause:
             return None
         reports = self.reports
         other_cause = (
@@ -354,7 +309,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 service == "dismiss"
                 and data.get("service_data", {}).get("notification_id")
                 == self._notification_id
-            ) or (service == "dismiss_all" and self._notification_active):
+            ) or (service == "dismiss_all" and self.error_notice.active):
                 _LOGGER.info(
                     "Persistent notification dismissed for Joule (%s); clearing errors on device",
                     self.address,
@@ -385,7 +340,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             await self.async_clear_errors()
         except HomeAssistantError as err:
             _LOGGER.warning("The error was not cleared. %s", err)
-            self._notification_active = False  # show it again if it is still there
+            self.error_notice.active = False  # show it again if it is still there
 
     async def _async_retry(self, _now: datetime) -> None:
         """Connect again if the link is lost and the Joule is in range.
@@ -441,10 +396,10 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         _LOGGER.debug("Joule (%s) is no longer seen by Bluetooth scanner", self.address)
         self.async_update_listeners()
 
-    def _event_data(self) -> dict[str, Any]:
+    def event_data(self) -> dict[str, Any]:
         """Return what each event has. Device triggers look for the device ID."""
-        device = dr.async_get(self.hass).async_get_device(
-            identifiers={(DOMAIN, self.address)}
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, self.address), self.entry.entry_id
         )
         return {
             "device_id": device.id if device else None,
@@ -503,7 +458,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             self.hass.bus.async_fire(
                 EVENT_WATER_AT_TEMPERATURE,
                 {
-                    **self._event_data(),
+                    **self.event_data(),
                     "target_temp_c": state.target_temp_c,
                     "bath_temp_c": state.bath_temp_c,
                 },
@@ -534,7 +489,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             )
             self.hass.bus.async_fire(
                 EVENT_COOK_COMPLETED,
-                {**self._event_data(), "bath_temp_c": state.bath_temp_c},
+                {**self.event_data(), "bath_temp_c": state.bath_temp_c},
             )
 
         self._remaining_before = bool(state.time_remaining_seconds)
@@ -563,98 +518,13 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self.async_set_updated_data(state)
 
         # 4. Warn about errors. Last, so that it can use what is known by now.
-        if self._refresh_error():
+        if self.error_notice.refresh():
             self.async_update_listeners()
-
-    @callback
-    def _refresh_error(self, _now: datetime | None = None) -> bool:
-        """Show, replace or remove the error notice. Return True if it changed.
-
-        The Joule names the cause only when asked, which takes a few seconds.
-        Wait for that, but not longer than CAUSE_WAIT.
-        """
-        state = self.data or self.client.state
-        raw_error = (
-            state.error_state != ErrorState.NO_ERROR
-            or state.low_water
-            or state.motor_fault
-            or state.program_step == CookState.ERROR
-        )
-        if not raw_error:
-            self._error_at = None
-        elif self._error_at is None:
-            self._error_at = time.monotonic()
-            self._cancel_error_wait()
-            self._error_wait_cancel = async_call_later(
-                self.hass, CAUSE_WAIT + 0.1, self._error_wait_over
-            )
-        if raw_error and self._finding_cause:
-            return False
-
-        low_water = bool(self.low_water)
-        changed = low_water != self._previous_low_water
-        if low_water and changed:
-            _LOGGER.warning("Joule (%s) low water level detected", self.address)
-            self.hass.bus.async_fire(EVENT_LOW_WATER, self._event_data())
-        self._previous_low_water = low_water
-
-        if raw_error and not self.stopped_by_button:
-            reason = self.reports.stop_reason if self.reports.stop_is_current else None
-            if reason in FAULT_TEXT:
-                text = FAULT_TEXT[reason]
-                if (off := self.reports.time_without_power) is not None:
-                    text += f" The power was off for about {_duration(off)}."
-            elif self._notification_active:
-                return changed
-            elif low_water:
-                text = "The water may be low. Check the water level."
-            else:
-                text = (
-                    "The Joule reports a problem "
-                    f"({state.error_state.value.replace('_', ' ')}). Check the Joule."
-                )
-            if not self._notification_active or text != self._notification_text:
-                self._notification_active = True
-                self._show_error(
-                    self.entry.data.get("name", f"Joule ({self.address})"), text
-                )
-        elif self._notification_active:
-            self._notification_active = False
-            persistent_notification.async_dismiss(self.hass, self._notification_id)
-        return changed
-
-    @callback
-    def _error_wait_over(self, _now: datetime) -> None:
-        """Stop waiting for the cause, also when no readings arrive."""
-        self._error_wait_cancel = None
-        if not self._unloaded:
-            self._refresh_error()
-            self.async_update_listeners()
-
-    def _cancel_error_wait(self) -> None:
-        """Cancel the timer that ends the wait for a cause."""
-        if self._error_wait_cancel is not None:
-            self._error_wait_cancel()
-            self._error_wait_cancel = None
-
-    def _show_error(self, dev_name: str, err_msg: str) -> None:
-        """Show the error, or replace its text."""
-        self._notification_text = err_msg
-        persistent_notification.async_create(
-            self.hass,
-            message=(
-                f"**{dev_name} Error Alert**\n\n{err_msg}\n\n"
-                "Dismissing this notification will automatically send a Clear Error "
-                "command to the Joule, or you can use the **Clear Error** button."
-            ),
-            title=f"{dev_name} Alert",
-            notification_id=self._notification_id,
-        )
 
     @callback
     def _handle_reports(self) -> None:
         """Show new answers from the Joule. Name the cause of an open error."""
-        self._refresh_error()
+        self.error_notice.refresh()
         self.async_update_listeners()
 
     def _schedule_idle_disconnect(self) -> None:
@@ -838,9 +708,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         with joule_errors("The error was not cleared"):
             await self.async_ensure_connected()
             await self.client.clear_errors()
-        if self._notification_active:
-            self._notification_active = False
-            persistent_notification.async_dismiss(self.hass, self._notification_id)
+        self.error_notice.dismiss()
         self.async_set_updated_data(self.client.state)
 
     async def async_identify(self) -> None:
@@ -910,7 +778,9 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             title=name if self.entry.title == old else self.entry.title,
         )
         devices = dr.async_get(self.hass)
-        if device := devices.async_get_device(identifiers={(DOMAIN, self.address)}):
+        if device := devices.async_get_device_by_identifier(
+            (DOMAIN, self.address), self.entry.entry_id
+        ):
             # A name that somebody gave it in Home Assistant still comes first.
             devices.async_update_device(device.id, name=name)
 
@@ -1029,13 +899,11 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         await self.reports.unload()
         await self.client.stop_requests("unloading")
         self._cancel_idle_disconnect()
-        self._cancel_error_wait()
+        self.error_notice.stop_waiting()
         if self._unsubscribe_service_call:
             self._unsubscribe_service_call()
             self._unsubscribe_service_call = None
-        if self._notification_active:
-            persistent_notification.async_dismiss(self.hass, self._notification_id)
-            self._notification_active = False
+        self.error_notice.dismiss()
         if self._unsubscribe_client_callbacks:
             self._unsubscribe_client_callbacks()
             self._unsubscribe_client_callbacks = None

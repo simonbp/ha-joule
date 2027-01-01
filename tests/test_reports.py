@@ -12,6 +12,7 @@ from joule_ble.client import joule_pb2 as pb
 import joule_ble.client as jc
 import joule_ble.requests as requests
 import custom_components.joule.coordinator as coo
+import custom_components.joule.error_notice as en
 import custom_components.joule.reports as rp
 import custom_components.joule.sensor as se
 import joule_ble.wifi as wf
@@ -306,7 +307,7 @@ async def test_button_stop_while_out_of_contact(env, mem):
     co, j = await start(env); j.error = pb.SOFT_ERROR; j.rpm = 0; j.step = pb.ERROR
     await until(lambda: co.reports.stop_time); assert abs(ago(co.reports.stop_time) - 47.3) < 3
     await until(lambda: co.data.low_water); await asyncio.sleep(0.1)
-    assert co.stopped_by_button and co.low_water is False and not co._notification_active
+    assert co.stopped_by_button and co.low_water is False and not co.error_notice.active
     await co.async_unload()
 
 
@@ -327,10 +328,10 @@ async def test_holding_without_a_timer_is_not_done(env, mem):
 
 async def test_silent_joule_still_warns(env, mem, monkeypatch):
     shown = MagicMock(); monkeypatch.setattr(coo.persistent_notification, "async_create", shown)
-    monkeypatch.setattr(coo, "CAUSE_WAIT", 0.3); monkeypatch.setattr(rp, "RETRY", 30.0); co, j = await start(env); await settled(co)
+    monkeypatch.setattr(en, "CAUSE_WAIT", 0.3); monkeypatch.setattr(rp, "RETRY", 30.0); co, j = await start(env); await settled(co)
     mem["silent"].add("listRecentEventsRequest"); j.step = pb.PRE_HEAT; await until(lambda: co.is_cooking)
     j.error = pb.SOFT_ERROR; j.rpm = 0; j.step = pb.ERROR
-    await until(lambda: co._error_at); assert not shown.called and co.low_water is None
+    await until(lambda: co.error_notice._error_at); assert not shown.called and co.low_water is None
     await until(lambda: shown.called); assert "may be low" in shown.call_args.kwargs["message"] and co.low_water is True
     assert "joule_low_water" in [c.args[0] for c in co.hass.bus.async_fire.call_args_list]
     await co.async_unload()
@@ -408,7 +409,7 @@ async def test_forget_screen(env, mem):
 async def test_broken_extras_never_stop_readings_or_stop(env, mem, caplog):
     co, j = await start(env); await settled(co)
     co.reports.update = MagicMock(side_effect=ValueError("bug")); j.step = pb.PRE_HEAT
-    await until(lambda: co.is_cooking); j.error = pb.SOFT_ERROR; await until(lambda: co._notification_active)
+    await until(lambda: co.is_cooking); j.error = pb.SOFT_ERROR; await until(lambda: co.error_notice.active)
     await co.async_stop_cook(); await until(lambda: not co.is_cooking)
     assert caplog.text.count("Joule reports failed") == 1
     await co.async_unload()
@@ -541,7 +542,7 @@ async def test_unload_during_a_question(env, mem):
 
 
 def test_overheating_notice_warns_that_it_can_start_again():
-    from custom_components.joule.coordinator import FAULT_TEXT
+    from custom_components.joule.error_notice import FAULT_TEXT
     text = FAULT_TEXT["overheating"]
     assert "start again by itself" in text and "unplug it" in text
 

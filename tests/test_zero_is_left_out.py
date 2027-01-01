@@ -84,7 +84,7 @@ async def test_a_new_idle_timeout_works_at_once(env, mem):
     (True, {"service": "dismiss", "service_data": {"notification_id": "other"}}, False)])
 async def test_dismiss_all_also_clears(env, mem, active, data, clears):
     co, j = await start(env); heard = co.hass.bus.async_listen.call_args.args[1]
-    co._notification_active = active; co._async_clear_dismissed = AsyncMock()
+    co.error_notice.active = active; co._async_clear_dismissed = AsyncMock()
     heard(MagicMock(data={"domain": "persistent_notification", **data})); await asyncio.sleep(0)
     assert co._async_clear_dismissed.called is clears; await co.async_unload()
 

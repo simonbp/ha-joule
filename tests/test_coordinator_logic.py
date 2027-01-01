@@ -31,7 +31,7 @@ async def test_coordinator_events_and_auto_start(mock_joule_client, monkeypatch)
     ble_device.address = "AA:BB:CC:DD:EE:FF"
 
     registry = MagicMock()
-    registry.async_get_device.return_value.id = "registry_id"  # not the entry ID
+    registry.async_get_device_by_identifier.return_value.id = "registry_id"  # not the entry ID
     monkeypatch.setattr(dr, "async_get", lambda hass: registry)
 
     coord = JouleDataUpdateCoordinator(hass, entry, mock_joule_client, ble_device)

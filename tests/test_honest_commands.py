@@ -123,9 +123,9 @@ async def test_errors_are_readable_home_assistant_errors(env, mem, error, text):
 
 
 async def test_a_dismissed_error_comes_back_if_it_was_not_cleared(env, mem):
-    co, j = await start(env); co._notification_active = True
+    co, j = await start(env); co.error_notice.active = True
     co.client.clear_errors = AsyncMock(side_effect=JouleTimeoutError("x"))
-    await co._async_clear_dismissed(); assert not co._notification_active
+    await co._async_clear_dismissed(); assert not co.error_notice.active
     await co.async_unload()
 
 

@@ -7,6 +7,7 @@ import homeassistant.util.dt as dt_util
 import pytest
 from joule_ble.client import joule_pb2 as pb
 import custom_components.joule.coordinator as coo
+from custom_components.joule.error_notice import format_duration
 from custom_components.joule.reports import RunningCook
 from custom_components.joule.sensor import JouleTimeWithoutPowerSensor
 from tests.test_connection import env  # noqa: F401
@@ -98,4 +99,4 @@ async def test_a_new_cook_ends_it(env, mem, shown):
 
 @pytest.mark.parametrize("minutes,text", [(0.2, "1 min"), (59.6, "1 h"), (60, "1 h"), (61, "1 h 1 min"), (1500, "25 h")])
 def test_duration(minutes, text):
-    assert coo._duration(timedelta(minutes=minutes)) == text
+    assert format_duration(timedelta(minutes=minutes)) == text

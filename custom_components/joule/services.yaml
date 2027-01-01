@@ -120,8 +120,8 @@ display_light:
   name: Show Light
   description: >-
     Shows a color on the Joule for the time you choose. Then the Joule shows its
-    own light again. Until then, your color can cover the Joule's own status and
-    warning lights. Home Assistant still shows the real status.
+    own light again. Until then, your color covers the Joule's own status light.
+    Home Assistant still shows the real status.
   fields:
     device_id:
       name: Device
@@ -175,8 +175,8 @@ display_light:
     duration:
       name: Duration
       description: >-
-        How long the light shows. Be careful with long times: the Joule may not
-        accept another light before this one ends.
+        How long the light shows. Be careful with long times: you can't end a light
+        early, and the Joule refuses any other light until this one ends.
       default: 10
       selector:
         number:

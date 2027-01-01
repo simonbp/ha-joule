@@ -189,6 +189,22 @@ class PatchedJouleClient(JouleClient):
         """End our light now. The Joule then shows its own again."""
         await self.run_questions(CancelLight(self))
 
+    @property
+    def waiting_cook_time(self) -> int:
+        """Return the cook time that the Joule gets when food is added, or 0."""
+        return self._pending_cook_time_seconds
+
+    @property
+    def timer_started(self) -> bool:
+        """Return True once the Joule has the cook time."""
+        return self._timer_started
+
+    def resume_cook(self, seconds: int, target_temp_c: float) -> None:
+        """Know again what this cook still needs, after a restart."""
+        self._pending_cook_time_seconds = seconds
+        if self._state.target_temp_c is None:
+            self._state.target_temp_c = target_temp_c
+
     def start_check(self) -> None:
         """Start the connection check."""
         self._start_questions(ConnectionCheck(self))

@@ -333,6 +333,7 @@ def _setup_stubs() -> None:
 
     ha_dt = ModuleType("homeassistant.util.dt")
     ha_dt.utcnow = lambda: datetime.datetime.now(datetime.UTC)
+    ha_dt.parse_datetime = datetime.datetime.fromisoformat
     ha_util.dt = ha_dt
     sys.modules["homeassistant.util.dt"] = ha_dt
 

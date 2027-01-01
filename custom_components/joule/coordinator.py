@@ -603,10 +603,18 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         """Show a color for a short time."""
         await self._async_light(COLORS[color], PATTERNS[pattern], int(seconds * 1000))
 
-    async def _async_light(self, color: int, pattern: int, milliseconds: int) -> None:
+    async def async_cancel_light(self) -> None:
+        """End the light from async_display_light now."""
+        await self._async_light()
+
+    async def _async_light(self, *light: int) -> None:
+        """Show a light, or cancel it if none is given."""
         try:
             await self._async_wait_for_readings()
-            await self.client.display_light(color, pattern, milliseconds)
+            if light:
+                await self.client.display_light(*light)
+            else:
+                await self.client.cancel_light()
         except JouleConnectionError as err:
             raise HomeAssistantError(f"Joule light: {err}") from err
 

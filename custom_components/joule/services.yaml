@@ -120,8 +120,9 @@ display_light:
   name: Show Light
   description: >-
     Shows a color on the Joule for the time you choose. Then the Joule shows its
-    own light again. Until then, your color covers the Joule's own status light.
-    Home Assistant still shows the real status.
+    own light again. Until then, your color covers the Joule's own status light,
+    warnings included. Home Assistant still shows the real status. To end the
+    light early, use Cancel Light or press the top button once.
   fields:
     device_id:
       name: Device
@@ -132,8 +133,8 @@ display_light:
     color:
       name: Color
       description: >-
-        The Joule also uses some colors itself: orange while it heats, green
-        when it is ready and red for a problem.
+        The Joule uses orange when it heats, green when it is ready and red for a
+        problem.
       required: true
       default: purple
       selector:
@@ -175,11 +176,22 @@ display_light:
     duration:
       name: Duration
       description: >-
-        How long the light shows. Be careful with long times: you can't end a light
-        early, and the Joule refuses any other light until this one ends.
+        How long the light shows. Be careful with long times. The light can hide a
+        warning on the Joule.
       default: 10
       selector:
         number:
           min: 1
           mode: box
           unit_of_measurement: seconds
+
+cancel_light:
+  name: Cancel Light
+  description: Ends the light from Show Light. Then the Joule shows its own light again.
+  fields:
+    device_id:
+      name: Device
+      description: The Joule device.
+      selector:
+        device:
+          integration: joule

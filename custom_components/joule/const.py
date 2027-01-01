@@ -53,6 +53,7 @@ SERVICE_IDENTIFY = "identify"
 SERVICE_PAIR = "pair"
 SERVICE_FORGET_WIFI = "forget_wifi"
 SERVICE_DISPLAY_LIGHT = "display_light"
+SERVICE_CANCEL_LIGHT = "cancel_light"
 
 ATTR_TARGET_TEMP = "target_temperature"
 ATTR_CONFIRM = "confirm"

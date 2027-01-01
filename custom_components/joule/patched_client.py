@@ -29,9 +29,10 @@ from joule_ble import (
 from joule_ble.client import joule_pb2
 from joule_ble.const import UUID_BREVILLE_SERVICE
 
-from .ask import JouleInterrupted, OneQuestion, Questions
+from .ask import JouleInterrupted, Questions
 from .connection_check import ConnectionCheck
 from .drop_record import DropRecord
+from .light_show import CancelLight, ShowLight
 from .wifi import SavedWifi
 
 _LOGGER = logging.getLogger(__name__)
@@ -176,18 +177,11 @@ class PatchedJouleClient(JouleClient):
         self, color: int, pattern: int, milliseconds: int
     ) -> None:
         """Show a light for a limited time. The Joule then shows its own again."""
-        msg = joule_pb2.StreamMessage()
-        msg.displayLedRequest.ledColor = color
-        msg.displayLedRequest.ledPattern = pattern
-        msg.displayLedRequest.durationMilliseconds = milliseconds
-        replies = await self.run_questions(
-            OneQuestion(self, msg, "displayLedReply", while_running=True)
-        )
-        result = replies[-1].result
-        if result == joule_pb2.CS_ERROR_BUSY:
-            raise JouleConnectionError("The Joule is already showing a light")
-        if result != joule_pb2.CS_SUCCESS:
-            raise JouleConnectionError(f"The Joule refused the light (code {result})")
+        await self.run_questions(ShowLight(self, color, pattern, milliseconds))
+
+    async def cancel_light(self) -> None:
+        """End our light now. The Joule then shows its own again."""
+        await self.run_questions(CancelLight(self))
 
     def start_check(self) -> None:
         """Start the connection check."""

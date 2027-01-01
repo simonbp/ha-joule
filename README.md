@@ -9,7 +9,7 @@ This is a modified copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule)
 - **Cook times:** read back from the Joule after a dropout.
 - **Stopping with the button:** shown as a normal stop, not an error. On the Joule tested, a short press did not stop it. Hold the top button for about 2 seconds.
 - **Saved Wi-Fi:** see how many networks the Joule remembers, and erase them so it is controlled only over Bluetooth (`joule.forget_wifi`). An erase cannot be undone; Wi-Fi must be set up again in the Breville app.
-- **Light:** `joule.display_light` shows any color for the time you choose (10 seconds by default). Then the Joule shows its own light again. Be careful with long times: there is no known way to end a light early. Until it ends, the Joule refuses any other light, including "off" and Identify Device, and reconnecting does not clear it. Your color also covers the Joule's own status light (tested with orange and green; not tested with a red warning). The sensors and error notices in Home Assistant still show the real status.
+- **Light:** `joule.display_light` shows any color for the time you choose (10 seconds by default). Then the Joule shows its own light again. A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Until the light ends, it covers the Joule's own lights, a red warning included, so be careful with long times. The sensors and error notices in Home Assistant still show the real status. While a light shows, the first short press of the top button only ends the light. If you must press the button to confirm something, such as a very hot cook, cancel the light first.
 - **Wear counters:** nine optional diagnostic sensors, off by default.
 
 **Known limits**

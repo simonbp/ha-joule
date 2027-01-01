@@ -27,6 +27,7 @@ from .const import (
     DOMAIN,
     MAX_TEMP_C,
     MIN_TEMP_C,
+    SERVICE_CANCEL_LIGHT,
     SERVICE_CLEAR_ERROR,
     SERVICE_DISPLAY_LIGHT,
     SERVICE_DROP_FOOD,
@@ -155,6 +156,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             call.data[ATTR_COLOR], call.data[ATTR_PATTERN], call.data[ATTR_DURATION]
         )
 
+    async def handle_cancel_light(call: ServiceCall) -> None:
+        coord = _get_coordinator(hass, call)
+        await coord.async_cancel_light()
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_CANCEL_LIGHT, handle_cancel_light, schema=DEVICE_ACTION_SCHEMA
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_DISPLAY_LIGHT,
@@ -199,3 +207,4 @@ async def async_unload_services(hass: HomeAssistant) -> None:
         hass.services.async_remove(DOMAIN, SERVICE_PAIR)
         hass.services.async_remove(DOMAIN, SERVICE_FORGET_WIFI)
         hass.services.async_remove(DOMAIN, SERVICE_DISPLAY_LIGHT)
+        hass.services.async_remove(DOMAIN, SERVICE_CANCEL_LIGHT)

@@ -20,7 +20,8 @@ from custom_components.joule.light_show import COLORS, MAX_SECONDS
 from tests.test_local_patch import FakeJoule, coord, env, make, ready  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
 
-NEW = {"listRecentEventsRequest", "getCookEventsRequest", "getUsageDataRequest", "displayLedRequest"}
+NEW = {"listRecentEventsRequest", "getCookEventsRequest", "getUsageDataRequest", "displayLedRequest",
+       "buttonPressRequest", "cancelButtonPressRequest"}
 CLOCK = 25_000_000  # milliseconds since it got power, as read on 2027-01-01
 
 
@@ -29,7 +30,7 @@ def mem(monkeypatch, wifi_joule):
     for k, v in dict(SETTLE=0.05, STOP_DELAY=0.03, STOP_SECOND_LOOK=0.1, COOK_DELAY=0.03, RETRY=0.05,
                      AFTER_INTERRUPTION=0.05, COUNTERS_TIMEOUT=0.5).items():
         monkeypatch.setattr(rp, k, v)
-    m = {"event": None, "late": 0, "cook": None, "silent": set(), "sent": [], "led": [], "busy": False, "clock": True,
+    m = {"event": None, "late": 0, "cook": None, "silent": set(), "sent": [], "led": [], "light": None, "clock": True,
          "t0": time.monotonic(), "counters": 34, "slow": 0.0, "left": None, "wifi": wifi_joule}
     m["now"] = lambda: int(CLOCK + (time.monotonic() - m["t0"]) * 1000) % 2**32
     old, push = FakeJoule.write_gatt_char, FakeJoule.push
@@ -68,9 +69,21 @@ def mem(monkeypatch, wifi_joule):
             c.result = pb.CS_SUCCESS if m["cook"] else pb.CS_ERROR_NOT_FOUND
             for k, v in (m["cook"] or {}).items():
                 setattr(c.cookEvents, k, v)
-        elif name == "displayLedRequest":
-            d = q.displayLedRequest; m["led"].append((d.ledColor, d.ledPattern, d.durationMilliseconds))
-            r.displayLedReply.result = pb.CS_ERROR_BUSY if m["busy"] else pb.CS_SUCCESS
+        elif name in ("displayLedRequest", "buttonPressRequest"):
+            # Like firmware 123: one light at a time, and "press" is silent when it accepts.
+            d = getattr(q, name); kind = "led" if name == "displayLedRequest" else "press"
+            if m["light"] and m["light"][1] > time.monotonic():
+                result = pb.CS_ERROR_BUSY
+            else:
+                m["light"] = (kind, time.monotonic() + d.durationMilliseconds / 1000); result = pb.CS_SUCCESS
+                if kind == "press":
+                    m["led"].append((d.ledColor, d.ledPattern, d.durationMilliseconds)); return
+            getattr(r, name.replace("Request", "Reply")).result = result
+        elif name == "cancelButtonPressRequest":
+            ours = m["light"] and m["light"][0] == "press" and m["light"][1] > time.monotonic()
+            r.cancelButtonPressReply.result = pb.CS_SUCCESS if ours else pb.CS_ERROR_INVALID_STATE
+            if ours:
+                m["light"] = None
         else:
             for k in range(m["counters"]):
                 u = pb.StreamMessage(); u.handle = q.handle; g = u.getUsageDataReply
@@ -386,10 +399,7 @@ async def test_light(env, mem):
         await co.async_display_light(color, "solid", 5); assert mem["led"][-1][0] == number
     j.step = pb.PRE_HEAT; await until(lambda: co.is_cooking); await co.async_display_light("blue", "solid", 5)
     assert co.is_cooking and j.commands == []
-    mem["busy"] = True
-    with pytest.raises(HomeAssistantError, match="already showing"):
-        await co.async_display_light("blue", "solid", 5)
-    mem["busy"] = False; j.error = pb.SOFT_ERROR; await until(lambda: co.has_error)
+    j.error = pb.SOFT_ERROR; await until(lambda: co.has_error)
     await co.async_display_light("green", "solid", 5); assert mem["led"][-1][0] == pb.LED_COLOR_GREEN
     await JouleIdentifyButton(co, co.entry).async_press(); assert mem["led"][-1][0] == pb.LED_COLOR_WHITE
     await co.async_display_light("blue", "solid", MAX_SECONDS); assert mem["led"][-1][2] == MAX_SECONDS * 1000
@@ -400,6 +410,57 @@ async def test_light(env, mem):
         await co.async_display_light("blue", "solid", 5)
     assert len(mem["led"]) == n
     await co.async_unload()
+
+
+async def test_cancel_light(env, mem):
+    co, j = await start(env); await settled(co)
+    await co.async_cancel_light()  # nothing to cancel: fine
+    await co.async_display_light("purple", "solid", 3600); assert mem["light"][0] == "press"
+    await co.async_cancel_light(); assert mem["light"] is None
+    await co.async_display_light("purple", "solid", 3600); mem["light"] = None  # someone pressed the button
+    await co.async_cancel_light(); assert co.client.is_connected
+    j.step = pb.PRE_HEAT; await until(lambda: co.is_cooking)
+    await co.async_display_light("blue", "solid", 3600); await co.async_cancel_light()
+    assert mem["light"] is None and co.is_cooking and j.commands == []
+    await co.async_unload()
+
+
+async def test_start_and_stop_during_a_light(env, mem):
+    co, j = await start(env); await settled(co); await co.async_display_light("purple", "solid", 3600)
+    await co.async_start_cook(46.1); await until(lambda: co.is_cooking)
+    await co.async_stop_cook(); await until(lambda: not co.is_cooking)
+    assert mem["light"][0] == "press" and all(ok for _, ok in j.commands)
+    await co.async_unload()
+
+
+async def test_light_that_is_not_ours(env, mem):
+    """It can't be cancelled, and we must say that our light does not show."""
+    co, j = await start(env); await settled(co); mem["light"] = ("led", time.monotonic() + 60)
+    with pytest.raises(HomeAssistantError, match="cannot cancel"):
+        await co.async_display_light("blue", "solid", 5)
+    assert mem["led"] == []; await co.async_unload()
+
+
+@pytest.mark.parametrize("how,text", [("lost", "did not show"), ("old", "does not support"), ("refused", "code 15"), ("mute", "no answer")])
+async def test_light_that_does_not_show(env, mem, monkeypatch, how, text):
+    """Silence means "accepted", so a lost message must not look like success."""
+    co, j = await start(env); await settled(co); monkeypatch.setattr(ask, "ASK_TIMEOUT", 0.3); write = FakeJoule.write_gatt_char
+
+    async def bad(self, ch, payload, response=True):
+        q = pb.StreamMessage(); q.ParseFromString(bytes(payload))
+        if q.HasField("buttonPressRequest") or (how == "mute" and q.HasField("displayLedRequest")):
+            r = pb.StreamMessage(); r.handle = q.handle
+            if how == "old":
+                r.unhandledMessageReply.SetInParent(); self.push(r)
+            if how == "refused":
+                r.buttonPressReply.result = pb.CS_ERROR_FORBIDDEN; self.push(r)
+            return
+        await write(self, ch, payload, response)
+
+    monkeypatch.setattr(FakeJoule, "write_gatt_char", bad)
+    with pytest.raises(HomeAssistantError, match=text):
+        await co.async_display_light("blue", "solid", 5)
+    assert not co.client.check_running; await co.async_unload()
 
 
 # --- giving way ------------------------------------------------------------

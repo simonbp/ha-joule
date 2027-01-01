@@ -122,6 +122,7 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 | **Sensor** *(Diag)* | `sensor.<name>_last_restart` | When the Joule last got power or restarted. Original Joule only. |
 | **Sensor** *(Diag)* | `sensor.<name>_time_without_power` | How long the power was off, if that ended the last cook. Original Joule only. |
 | **Sensor** *(Diag)* | `sensor.<name>_signal_strength` | Bluetooth signal strength. Off by default. Unknown if the last signal is older than 5 minutes. |
+| **Sensor** *(Diag)* | `sensor.<name>_air_pressure` | Air pressure, if the Joule sends it. Off by default. Original Joule only. |
 | **Binary Sensor** *(Diag)* | `binary_sensor.<name>_connected` | On when Home Assistant can reach the Joule. |
 | **Binary Sensor** | `binary_sensor.<name>_heating` | Active when heater is warming water. |
 | **Binary Sensor** | `binary_sensor.<name>_low_water_level` | Warning when water level is below minimum intake. |

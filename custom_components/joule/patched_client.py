@@ -64,6 +64,8 @@ class PatchedJouleClient(JouleClient):
         self.check: Questions | None = None  # what we ask now
         self.record = DropRecord()
         self._got_message = False
+        self.air_pressure: float | None = None  # hPa
+        self._raw_step: int | None = None  # the last one the Joule sent
         self._old_handles: deque[int] = deque(maxlen=16)
         self._handles_to_end: list[int] = []
         self._setting_up = False
@@ -354,6 +356,13 @@ class PatchedJouleClient(JouleClient):
         if self._feed_restarted:
             _LOGGER.warning("Joule readings are back after asking for them again")
             self._feed_restarted = False
+        if dp.HasField("pressure") and (
+            self.air_pressure is None or abs(dp.pressure - self.air_pressure) >= 1
+        ):
+            self.air_pressure = dp.pressure  # leave out the small changes
+        if dp.programStep != self._raw_step:
+            self._raw_step = dp.programStep
+            _LOGGER.debug("Joule reading: %s", str(dp).replace("\n", " "))
         if dp.HasField("programStep"):
             if dp.programStep == joule_pb2.WAIT_FOR_FOOD:
                 # It waits only if it has the cook time, whoever started it.

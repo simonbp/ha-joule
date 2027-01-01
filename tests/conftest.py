@@ -63,6 +63,10 @@ def _setup_stubs() -> None:
         BUTTON = "button"
         NUMBER = "number"
         SWITCH = "switch"
+        TEXT = "text"
+
+    class UnitOfPressure(StrEnum):
+        HPA = "hPa"
 
     class UnitOfTemperature(StrEnum):
         CELSIUS = "°C"
@@ -91,6 +95,7 @@ def _setup_stubs() -> None:
     ha_const.REVOLUTIONS_PER_MINUTE = "rpm"
     ha_const.UnitOfTemperature = UnitOfTemperature
     ha_const.UnitOfTime = UnitOfTime
+    ha_const.UnitOfPressure = UnitOfPressure
     ha_const.EntityCategory = EntityCategory
     ha_const.EVENT_CALL_SERVICE = "call_service"
     sys.modules["homeassistant.const"] = ha_const
@@ -381,6 +386,7 @@ def _setup_stubs() -> None:
         DURATION = "duration"
         TIMESTAMP = "timestamp"
         SIGNAL_STRENGTH = "signal_strength"
+        ATMOSPHERIC_PRESSURE = "atmospheric_pressure"
 
     class SensorStateClass(StrEnum):
         MEASUREMENT = "measurement"

@@ -20,6 +20,7 @@ from homeassistant.const import (
     REVOLUTIONS_PER_MINUTE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
+    UnitOfPressure,
     UnitOfTemperature,
     UnitOfTime,
 )
@@ -167,6 +168,8 @@ async def async_setup_entry(
     entities.append(JouleCookFinishTimeSensor(coordinator, entry))
     entities.append(JouleSignalSensor(coordinator, entry))
     if not is_breville:
+        if not coordinator.has_no_pressure_sensor:
+            entities.append(JoulePressureSensor(coordinator, entry))
         entities.append(JouleStopReasonSensor(coordinator, entry))
         entities.append(JouleStopTimeSensor(coordinator, entry))
         entities.append(JouleLastRestartSensor(coordinator, entry))
@@ -427,6 +430,31 @@ class JouleSignalSensor(JouleEntity, SensorEntity):
         if info is None or time.monotonic() - info.time > SIGNAL_MAX_AGE:
             return None
         return info.rssi
+
+
+class JoulePressureSensor(JouleEntity, SensorEntity):
+    """Air pressure, measured by the Joule. Unknown if it sends none."""
+
+    _attr_translation_key = "air_pressure"
+    _attr_device_class = SensorDeviceClass.ATMOSPHERIC_PRESSURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPressure.HPA
+    _attr_suggested_display_precision = 0
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.data['address']}_air_pressure"
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the pressure, or None while there are no live readings."""
+        client = self.coordinator.client
+        return client.air_pressure if client.has_live_data else None
 
 
 class JouleCookTimeSensor(JouleReportSensor):

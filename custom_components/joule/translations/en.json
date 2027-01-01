@@ -209,6 +209,9 @@
       },
       "signal_strength": {
         "name": "Signal strength"
+      },
+      "air_pressure": {
+        "name": "Air pressure"
       }
     },
     "binary_sensor": {

@@ -170,7 +170,7 @@ async def test_sensor_platform_setup_chefsteps(test_setup):
     assert "turbo_cook_state" not in keys
     assert "bath_temp" in keys
     assert (
-        len(added_entities) == len(COMMON_SENSOR_DESCRIPTIONS) + 20
+        len(added_entities) == len(COMMON_SENSOR_DESCRIPTIONS) + 21
     )  # common + finish_time
 
 

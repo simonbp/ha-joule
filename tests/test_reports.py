@@ -372,7 +372,7 @@ async def test_forget_screen(env, mem):
     r = await f.async_step_wifi({"networks": ["OldNet", "HomeNet"]}); assert r["reason"] == "wifi_forgotten"
     assert (await f.async_step_wifi())["reason"] == "wifi_none"
     j.step = pb.PRE_HEAT; await until(lambda: co.is_cooking)
-    r = await f.async_step_wifi(); assert r["reason"] == "wifi_failed" and "turn it off" in r["description_placeholders"]["error"]
+    r = await f.async_step_wifi(); assert r["reason"] == "wifi_failed" and "Turn it off" in r["description_placeholders"]["error"]
     co.entry.options = {"target_cook_time": 90}
     assert (await f.async_step_settings({"idle_timeout": 0}))["data"] == {"target_cook_time": 90, "idle_timeout": 0}
     await co.async_unload()

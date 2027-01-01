@@ -155,7 +155,7 @@ class PatchedJouleClient(JouleClient):
         if not self.has_live_data:
             raise JouleConnectionError("No live readings from the Joule")
         if self.state.is_cooking and not questions.while_running:
-            raise JouleConnectionError("The Joule is running; turn it off first")
+            raise JouleConnectionError("The Joule is running. Turn it off first")
         self.check = questions
         questions.start()
 

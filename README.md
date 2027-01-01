@@ -1,21 +1,27 @@
 # Home Assistant Joule Integration (`ha-joule`), patched copy
 
-This is a modified copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 1.0.4, which did the original work. It is not an official release. The changes were tested on one original ChefSteps Joule (firmware 123). The Breville Joule Turbo probably does not work; see [Joule Turbo: testers wanted](#joule-turbo-testers-wanted).
+This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 1.0.4. arcsur did the original work. This is not an official release. We tested the changes on one original ChefSteps Joule with firmware 123. The Breville Joule Turbo probably does not work. See [Joule Turbo: testers wanted](#joule-turbo-testers-wanted).
 
 **What this copy adds or changes**
 
-- **Connection:** uses one connection at a time, recovers faster after a drop, and shows no state until fresh readings arrive.
-- **Stop reason:** sensors show why and when the last cook stopped. Error notices name the cause once the Joule reports it.
-- **Cook times:** read back from the Joule after a dropout.
-- **Stopping with the button:** shown as a normal stop, not an error. On the Joule tested, a short press did not stop it. Hold the top button for about 2 seconds.
-- **Saved Wi-Fi:** see how many networks the Joule remembers, and erase them so it is controlled only over Bluetooth (`joule.forget_wifi`). An erase cannot be undone; Wi-Fi must be set up again in the Breville app.
-- **Light:** `joule.display_light` shows any color for the time you choose (10 seconds by default). Then the Joule shows its own light again. A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Until the light ends, it covers the Joule's own lights, a red warning included, so be careful with long times. The sensors and error notices in Home Assistant still show the real status. While a light shows, the first short press of the top button only ends the light. If you must press the button to confirm something, such as a very hot cook, cancel the light first.
-- **Wear counters:** nine optional diagnostic sensors, off by default.
+- **Connection:** It uses one connection at a time and recovers faster after a drop. It shows no state until it gets new readings.
+- **Stop reason:** Sensors show why and when the last cook stopped. Error notices give the cause when the Joule reports it.
+- **Cook times:** After a drop, it reads the cook times from the Joule again.
+- **Stop with the button:** Hold the top button for about 2 seconds. A short press does not stop the Joule that we tested. Home Assistant shows a normal stop, not an error.
+- **Saved Wi-Fi:** A sensor shows how many networks the Joule has saved. `joule.forget_wifi` can erase them. Then you can control the Joule only over Bluetooth. You cannot undo this. To use Wi-Fi again, set it up in the Breville app.
+- **Light:** `joule.display_light` shows a color for the time you choose (10 seconds by default). A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Then the Joule shows its own light again.
+- **Wear counters:** There are nine diagnostic sensors. They are off by default.
+
+**Before you use a light**
+
+- Your light covers the Joule's own lights, also a red warning. Be careful with long times. Home Assistant still shows the real status and the errors.
+- During a light, the first short press of the top button only ends the light. If you must press the button to confirm a cook, cancel the light first.
+- To stop a cook during a light, hold the top button for about 2 seconds. We tested this.
 
 **Known limits**
 
-- An automatic low-water stop has not been seen with this version. Do not rely on it for safety.
-- If Home Assistant restarts while the Joule holds temperature after its timer ended, a "timer finished" automation can run a second time.
+- We have not seen an automatic low-water stop with this version. Do not rely on it for safety.
+- Home Assistant can restart after the timer ends, while the Joule still holds the temperature. Then a "timer finished" automation can run a second time.
 
 The rest of this page is the original description.
 
@@ -31,25 +37,26 @@ Complete Home Assistant integration for **ChefSteps** and **Breville Joule** sou
 
 | Model | Status |
 |---|---|
-| **Original ChefSteps Joule** (`CS10001`, `CS20001`) | Works. This copy was tested on one, with firmware 123. |
-| **Breville Joule Turbo** (`CS30001` in the original project, `BSV600` at Breville) | Not tested. Probably does not work. |
+| **Original ChefSteps Joule** (`CS10001`, `CS20001`) | Works. We tested one with firmware 123. |
+| **Breville Joule Turbo** (`CS30001` in the original project, `BSV600` at Breville) | Not tested. It probably does not work. |
 
 ### Joule Turbo: testers wanted
 
 The original project lists the Joule Turbo as supported. We found no report of a test on a real one. This integration sends the same message format to both models. We do not know if a Turbo understands it. We think that it probably does not. We do not have a Turbo.
 
-You can try it. Setup tells you that the Turbo is not tested, and lets you continue. The saved Wi-Fi, light, stop reason, cook time and wear counter features are for the original Joule only.
+You can try it. Setup tells you that we have not tested the Turbo. Then you can continue or stop. Saved Wi-Fi, light, stop reason, cook times and wear counters work only on the original Joule.
 
-**Be careful:** stay next to the Turbo during a test. Put it in water. Be ready to stop it by hand, in case Home Assistant can't.
+**Be careful:** Put the Turbo in water. Stay next to it during a test. Be ready to stop it by hand.
 
-Test in this order, and stop at the first step that fails:
+Do these tests in this order. Stop at the first test that fails.
 
-1. Setup: does it finish? If not, write down the "Setup stopped at" text.
-2. Readings: does the water temperature show, and does it change?
-3. Start at a low temperature, then stop from Home Assistant.
-4. Change the target temperature during a cook. Then try a cook with a timer.
+1. Set up the Turbo. If setup fails, write down the text after "Setup stopped at".
+2. Look at the water temperature. Make sure that it shows and changes.
+3. Start a cook at a low temperature. Then stop it from Home Assistant.
+4. Start a cook again and change the target temperature.
+5. Start a cook with a timer.
 
-Then [open an issue](https://github.com/simonbp/ha-joule/issues) with the step that failed and your Turbo's firmware version. If setup finished, also add the diagnostics file: **Settings > Devices & services > Joule > ⋮ > Download diagnostics**. Our part of that file has no address, serial number, key, device name or Wi-Fi name. Home Assistant adds its own system details, so look through the file before you share it.
+Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test that failed and the firmware version of your Turbo. If setup finished, add the diagnostics file: **Settings > Devices & services > Joule > ⋮ > Download diagnostics**. Our part of the file has no address, serial number, key, device name or Wi-Fi name. Home Assistant adds details about your system. Read the file before you share it.
 
 ---
 

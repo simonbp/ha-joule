@@ -97,9 +97,9 @@ identify:
 forget_wifi:
   name: Forget Saved Wi-Fi
   description: >-
-    Shows the Wi-Fi networks saved in the Joule. With "Erase" on, it also
-    erases all of them, so the Joule can be controlled only over Bluetooth.
-    Turn the Joule off first.
+    Shows the Wi-Fi networks that the Joule has saved. Turn the Joule off first.
+    If "Erase" is on, this action erases all of them. Then you can control the
+    Joule only over Bluetooth.
   fields:
     device_id:
       name: Device
@@ -110,8 +110,8 @@ forget_wifi:
     confirm:
       name: Erase
       description: >-
-        Erase all saved networks. To use Wi-Fi again, you must set it up again
-        in the Breville app. When off, this action only shows what is saved.
+        Erases all saved networks. You cannot undo this. To use Wi-Fi again, set
+        it up in the Breville app.
       default: false
       selector:
         boolean:
@@ -119,10 +119,9 @@ forget_wifi:
 display_light:
   name: Show Light
   description: >-
-    Shows a color on the Joule for the time you choose. Then the Joule shows its
-    own light again. Until then, your color covers the Joule's own status light,
-    warnings included. Home Assistant still shows the real status. To end the
-    light early, use Cancel Light or press the top button once.
+    Shows a color on the Joule for the time you choose. Your color covers the
+    Joule's own lights, also a warning. Home Assistant still shows the real
+    status. To end the light early, use Cancel Light or press the top button once.
   fields:
     device_id:
       name: Device

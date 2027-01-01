@@ -77,6 +77,8 @@ class PatchedJouleClient(JouleClient):
         self.timer_in_joule = False  # the Joule has the cook time of this cook
         self._offer_cook_time = False
         self._started_at = float("-inf")
+        self._delay_seconds = 0
+        self._holding_temp_c = 0.0
 
     def _use_new_handle(self) -> None:
         """Give what follows its own stream number; close the old one later."""
@@ -157,6 +159,11 @@ class PatchedJouleClient(JouleClient):
         """
         if msg.HasField("startProgramRequest"):
             self.timer_in_joule = False
+            program = msg.startProgramRequest.circulatorProgram
+            if self._delay_seconds:
+                program.delayedStart = self._delay_seconds
+            if self._holding_temp_c:
+                program.holdingTemperature = self._holding_temp_c
             if self._offer_cook_time and self._pending_cook_time_seconds > 0:
                 program.programType = joule_pb2.AUTOMATIC
                 program.cookTime = self._pending_cook_time_seconds
@@ -524,10 +531,17 @@ class PatchedJouleClient(JouleClient):
             self._started_at = time.monotonic()
 
         self._offer_cook_time = not self._is_breville_profile
+        # The library leaves these out for the original Joule.
+        self._delay_seconds = int(kwargs.get("delayed_start_seconds", 0))
+        self._holding_temp_c = float(kwargs.get("holding_temp_c", 0.0))
         try:
             await self._retry_if_feed_ended(run)
         except JouleCommandError as err:
-            if not self.timer_in_joule:
+            if (
+                not self.timer_in_joule
+                or self._delay_seconds
+                or self._holding_temp_c
+            ):
                 raise
             _LOGGER.warning(
                 "The Joule refused to keep the cook time (code %s). "

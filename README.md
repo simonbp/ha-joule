@@ -140,7 +140,7 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 ## Custom Services
 
 ### `joule.start_cook`
-Starts a cook with a temperature and a cook time. `delayed_start` and `holding_temperature` are for the Joule Turbo only and are not tested. With one of them, the original Joule does not start.
+Starts a cook with a temperature and a cook time. `delayed_start` and `holding_temperature` are not tested on a real Joule yet. The Joule can start to heat at once, so stay with it if you try them.
 
 ```yaml
 service: joule.start_cook

@@ -35,8 +35,8 @@ start_cook:
     delayed_start:
       name: Delayed Start
       description: >-
-        Joule Turbo only. Minutes to wait before the start. The original Joule
-        does not have this. It then does not start.
+        Minutes to wait before the start. Not tested: we don't know yet if a
+        Joule waits. It can start to heat at once, so stay with it.
       default: 0
       example: 0
       selector:
@@ -47,8 +47,8 @@ start_cook:
     holding_temperature:
       name: Holding Temperature
       description: >-
-        Joule Turbo only. Temperature in Celsius to hold after the cook. The
-        original Joule does not have this. It then does not start.
+        Temperature in Celsius to hold after the cook. Not tested: we don't
+        know yet if a Joule does this. It can keep the cook temperature.
       default: 0
       example: 50.0
       selector:

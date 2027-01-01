@@ -712,13 +712,11 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     ) -> None:
         """Start, or refuse what this Joule can't do."""
         await self.async_ensure_connected()
-        if not self.client.is_breville_profile and (
-            delayed_start_minutes or holding_temp_c
-        ):
-            raise HomeAssistantError(
-                "The original Joule has no delayed start and no holding temperature. "
-                "Nothing was started"
-            )
+        await self._async_check_target(target_temp_c)
+        if holding_temp_c:
+            if holding_temp_c < MIN_TEMP_C:
+                raise HomeAssistantError("The holding temperature is too low")
+            await self._async_check_target(holding_temp_c)
         if self.client.state.has_error or self.is_cooking:
             _LOGGER.info(
                 "Joule (%s) in step %s (error=%s); resetting circulator before starting cook",

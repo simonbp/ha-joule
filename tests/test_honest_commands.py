@@ -18,15 +18,6 @@ from tests.test_restart import dial  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
 
 
-@pytest.mark.parametrize("extra", [{"delayed_start_minutes": 60}, {"holding_temp_c": 50.0}])
-async def test_original_joule_refuses_what_it_cannot_do(env, mem, program, extra):
-    co, j = await start(env)
-    with pytest.raises(HomeAssistantError, match="Nothing was started"):
-        await co.async_start_cook(target_temp_c=46.1, cook_time_minutes=90, **extra)
-    assert not program["starts"] and not co.is_cooking
-    await co.async_unload()
-
-
 async def test_a_reading_is_not_an_answer_to_a_new_target(env, mem, program, monkeypatch):
     co, j, d = await begin(env, mem)
     j.step = pb.WAIT_FOR_FOOD; await until(lambda: co.data.program_step == CookState.WAITING_FOR_FOOD)

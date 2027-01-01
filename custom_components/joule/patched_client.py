@@ -4,16 +4,33 @@ The Joule sometimes stops sending live readings while the Bluetooth link stays
 up. The library asks for the readings only once, at connect, so it never
 notices. This subclass notices, asks again, and drops the link if that fails.
 The coordinator then reconnects.
+
+The Joule keeps an old feed open for up to 15 s after the link drops. The
+library reuses one stream number for everything, so a login after a quick
+reconnect was lost in that old feed, and the Joule hung up 30 s later. Here,
+each connection and each new feed gets its own stream number.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
+from collections import deque
 from typing import Any
 
-from joule_ble import JouleClient, JouleCommandError, JouleConnectionError
+from joule_ble import (
+    JouleClient,
+    JouleCommandError,
+    JouleConnectionError,
+    JouleTimeoutError,
+)
+from joule_ble.client import joule_pb2
+from joule_ble.const import UUID_BREVILLE_SERVICE
+
+from .connection_check import ConnectionCheck
+from .drop_record import DropRecord
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +54,120 @@ class PatchedJouleClient(JouleClient):
         self._watch_from: float = 0.0
         self._feed_restarted = False
         self._watchdog_task: asyncio.Task[None] | None = None
+        self.check: ConnectionCheck | None = None
+        self.record = DropRecord()
+        self._got_message = False
+        self._old_handles: deque[int] = deque(maxlen=16)
+        self._handles_to_end: list[int] = []
+        self._setting_up = False
+        self._login_timed_out = False
+
+    def _use_new_handle(self) -> None:
+        """Give what follows its own stream number; close the old one later."""
+        old = self._stream_handle
+        self._old_handles.append(old)
+        self._handles_to_end.append(old)
+        while self._stream_handle in self._old_handles:
+            self._stream_handle = random.randint(1, 2**31 - 1)
+
+    async def authenticate(self, *args: Any, **kwargs: Any) -> bool:
+        """Log in. If the Joule doesn't answer, try once more on a new stream."""
+        try:
+            return await super().authenticate(*args, **kwargs)
+        except JouleTimeoutError:
+            if self._is_breville_profile or not self.is_connected:
+                raise
+        _LOGGER.warning("The Joule did not answer the login; trying once more")
+        self._use_new_handle()
+        try:
+            return await super().authenticate(*args, **kwargs)
+        except JouleTimeoutError:
+            self._login_timed_out = True
+            raise
+
+    async def identify(self) -> Any:
+        """Identify, unless the login just failed: the link is no use then."""
+        if self._setting_up and self._login_timed_out:
+            return self._device_info
+        return await super().identify()
+
+    async def _start_live_feed(self) -> None:
+        """Close streams we no longer use, then ask for readings."""
+        if self._setting_up and self._login_timed_out:
+            return
+        if not self._is_breville_profile:
+            handles, self._handles_to_end = self._handles_to_end, []
+            for handle in handles:
+                msg = joule_pb2.StreamMessage()
+                msg.handle = handle
+                msg.end = True
+                await self._send_message(msg, expected_reply=None)
+        await super()._start_live_feed()
+
+    async def _restart_live_feed(self) -> None:
+        """Ask for readings again, on a new stream."""
+        if not self._is_breville_profile:
+            self._use_new_handle()
+        await self._start_live_feed()
+
+    async def _send_message(self, msg: Any, *args: Any, **kwargs: Any) -> Any:
+        """Send, and remember only what kind of message it was."""
+        kinds = [
+            f.name
+            for f, _ in msg.ListFields()
+            if f.name not in ("handle", "senderAddress", "recipientAddress")
+        ]
+        self.record.note("sent " + "+".join(kinds))
+        return await super()._send_message(msg, *args, **kwargs)
+
+    def _handle_notification(self, characteristic: Any, data: bytearray) -> None:
+        """Note the alert, then handle it as usual."""
+        self.record.note_alert()
+        super()._handle_notification(characteristic, data)
+
+    async def _read_chefsteps_stream(self) -> None:
+        """Collect a message, and remember a read that brought nothing."""
+        self._got_message = False
+        await super()._read_chefsteps_stream()
+        if not self._got_message and self.is_connected:
+            self.record.note_read(False)
+
+    @property
+    def check_running(self) -> bool:
+        """Return True while the connection check runs."""
+        return self.check is not None and self.check.running
+
+    def start_check(self) -> None:
+        """Start the connection check. Only while the Joule is surely off."""
+        if self.check_running:
+            raise JouleConnectionError("The connection check is already running")
+        if self.is_breville_profile or not self.has_live_data:
+            raise JouleConnectionError("No live readings from the Joule")
+        if self.state.is_cooking:
+            raise JouleConnectionError("The Joule is running; turn it off first")
+        self.check = ConnectionCheck(self)
+        self.check.start()
+
+    async def stop_check(self, reason: str) -> None:
+        """Stop the connection check, if one runs."""
+        if self.check is not None:
+            await self.check.stop(reason)
+
+    def _process_stream_message(self, msg: Any) -> None:
+        """Let the connection check see its replies."""
+        if self.check_running:
+            self.check.handle_message(msg)
+        self._got_message = True
+        self.record.note_read(True)
+        if (
+            msg.HasField("circulatorDataPoint")
+            and msg.HasField("handle")
+            and msg.handle in self._old_handles
+        ):
+            # Left over from an earlier feed. Its feed number no longer works
+            # for commands, so wait for a reading from the current feed.
+            return
+        super()._process_stream_message(msg)
 
     @property
     def has_live_data(self) -> bool:
@@ -56,7 +187,19 @@ class PatchedJouleClient(JouleClient):
         self._latest_feed_id = 0
         self._latest_seq_num = 0
         self._feed_ready_event.clear()
-        await super()._setup_services(auto_start_feed=auto_start_feed)
+        client = self._client
+        if client and not client.services.get_service(UUID_BREVILLE_SERVICE):
+            self._use_new_handle()
+        self.record.start()
+        self._login_timed_out = False
+        self._setting_up = True
+        try:
+            await super()._setup_services(auto_start_feed=auto_start_feed)
+        finally:
+            self._setting_up = False
+        if self._login_timed_out:
+            # The Joule would hang up in 30 s anyway. Start again now.
+            raise JouleConnectionError("The Joule did not answer the login")
         if auto_start_feed and not self._is_breville_profile:
             self._start_watchdog()
 
@@ -70,11 +213,19 @@ class PatchedJouleClient(JouleClient):
 
     def _handle_disconnect(self, client: Any) -> None:
         """Stop watching when the link drops."""
+        if client is not self._client and self.is_connected:
+            _LOGGER.debug("An old connection closed; the current one is fine")
+            return
+        self.record.report_drop()
         self._stop_watchdog()
+        if self.check_running:
+            self.check.note_drop()
         super()._handle_disconnect(client)
 
     async def disconnect(self) -> None:
         """Stop watching, then disconnect."""
+        self.record.stop()
+        await self.stop_check("disconnecting")
         self._stop_watchdog()
         await super().disconnect()
 
@@ -111,7 +262,7 @@ class PatchedJouleClient(JouleClient):
                 _LOGGER.warning("No Joule readings for %.0f s; asking again", age)
                 self._feed_restarted = True
                 try:
-                    await self._start_live_feed()
+                    await self._restart_live_feed()
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Asking for readings failed: %s", err)
             elif age < FEED_RESTART_AFTER:
@@ -120,7 +271,7 @@ class PatchedJouleClient(JouleClient):
     async def _wait_for_new_point(self) -> bool:
         """Restart the feed and wait for a reading. Return True if one came."""
         before = self._last_point
-        await self._start_live_feed()
+        await self._restart_live_feed()
         deadline = time.monotonic() + FEED_WAIT_FOR_POINT
         while time.monotonic() < deadline:
             await asyncio.sleep(0.1)
@@ -147,9 +298,11 @@ class PatchedJouleClient(JouleClient):
 
     async def stop_cook(self) -> None:
         """Stop, and retry once if the feed had ended."""
+        await self.stop_check("a stop was requested")
         await self._retry_if_feed_ended(super().stop_cook)
 
     async def start_cook(self, *args: Any, **kwargs: Any) -> None:
         """Start, and retry once if the feed had ended."""
+        await self.stop_check("a start was requested")
         start = super().start_cook
         await self._retry_if_feed_ended(lambda: start(*args, **kwargs))

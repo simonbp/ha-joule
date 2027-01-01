@@ -30,6 +30,7 @@ async def async_setup_entry(
             JouleIdentifyButton(coordinator, entry),
             JouleClearErrorButton(coordinator, entry),
             JoulePairButton(coordinator, entry),
+            JouleConnectionCheckButton(coordinator, entry),
         ]
     )
 
@@ -113,3 +114,21 @@ class JoulePairButton(JouleEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Trigger pairing."""
         await self.coordinator.async_pair()
+
+
+class JouleConnectionCheckButton(JouleEntity, ButtonEntity):
+    """Button to record why the Joule hangs up (temporary, read-only)."""
+
+    _attr_name = "Connection check"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize button."""
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.data['address']}_connection_check"
+
+    async def async_press(self) -> None:
+        """Start the check."""
+        await self.coordinator.async_check_connection()

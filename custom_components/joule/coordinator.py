@@ -13,6 +13,7 @@ from homeassistant.components.bluetooth import BluetoothChange
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, EVENT_CALL_SERVICE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from joule_ble import (
@@ -307,7 +308,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         """Schedule a clean BLE disconnect after idle timeout."""
         if self._idle_timer_cancel is not None:
             return
-        if self.idle_timeout_seconds <= 0:
+        if self.idle_timeout_seconds <= 0 or self.client.check_running:
             return
         if not self.client.is_connected:
             return
@@ -315,6 +316,8 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         @callback
         def _execute_disconnect(_now: datetime) -> None:
             self._idle_timer_cancel = None
+            if self.client.check_running:
+                return
             if not self.client.state.is_cooking and self.client.is_connected:
                 _LOGGER.debug(
                     "Joule (%s) has been idle for %ds, disconnecting BLE to conserve slots",
@@ -436,6 +439,18 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         await self.async_ensure_connected()
         await self.client.identify()
 
+    async def async_check_connection(self) -> None:
+        """Record why the Joule hangs up. Reads only; refuses during a cook."""
+        await self.async_ensure_connected()
+        for _ in range(20):
+            if self.client.has_live_data:
+                break
+            await asyncio.sleep(0.5)
+        try:
+            self.client.start_check()
+        except JouleConnectionError as err:
+            raise HomeAssistantError(f"Connection check not started: {err}") from err
+
     async def async_pair(self, timeout: float = 30.0) -> None:
         """Initiate physical button pairing / key exchange with the Joule."""
         await self.async_ensure_connected()
@@ -480,6 +495,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     async def async_unload(self) -> None:
         """Clean up coordinator on integration unload."""
         self._unloaded = True
+        await self.client.stop_check("unloading")
         self._cancel_idle_disconnect()
         if self._unsubscribe_service_call:
             self._unsubscribe_service_call()

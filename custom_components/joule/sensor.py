@@ -23,7 +23,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from joule_ble import CookState, JouleModel
+from joule_ble import CookState, ErrorState, JouleModel
 
 from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
@@ -199,6 +199,10 @@ class JouleSensor(JouleEntity, SensorEntity):
         if key == "bath_temp":
             return state.bath_temp_c
         if key == "cook_status":
+            if self.coordinator.stopped_by_button:
+                return CookState.IDLE.value
+            if self.coordinator.timer_done:
+                return CookState.WAITING_FOR_REMOVE_FOOD.value
             return state.program_step.value
         if key == "time_remaining":
             return state.time_remaining_seconds
@@ -220,6 +224,8 @@ class JouleSensor(JouleEntity, SensorEntity):
                 return round(val, 1)
             return None
         if key == "error_severity":
+            if self.coordinator.stopped_by_button:
+                return ErrorState.NO_ERROR.value
             return state.error_state.value
         if key == "turbo_cook_state":
             return state.turbo_cook_state.value

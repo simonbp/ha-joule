@@ -172,9 +172,11 @@ class PatchedJouleClient(JouleClient):
             raise JouleInterrupted("Stopped early because the Joule was needed")
         return job.task.result()
 
-    async def display_light(self, color: int, pattern: int, milliseconds: int) -> None:
+    async def display_light(
+        self, color: int, pattern: int, milliseconds: int, ignore_error: bool = False
+    ) -> None:
         """Show a light for a limited time. The Joule then shows its own again."""
-        if self.state.has_error:
+        if self.state.has_error and not ignore_error:
             raise JouleConnectionError(
                 "The Joule reports a problem, so its own light must stay visible"
             )

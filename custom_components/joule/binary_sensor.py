@@ -67,7 +67,7 @@ class JouleBinarySensor(JouleEntity, BinarySensorEntity):
         self._attr_unique_id = f"{entry.data['address']}_{description.key}"
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return true if the binary sensor is active."""
         if not self.coordinator.data:
             return False

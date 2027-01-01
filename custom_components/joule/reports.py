@@ -41,6 +41,7 @@ DAY = 86400.0
 HOUR = 3600.0
 COUNTERS_TIMEOUT = 25.0  # 34 counters, one every 0.25 s
 CLOCK_MARGIN = 5.0  # seconds
+CLOCK_WRAP = 2**32  # its clock counts milliseconds since power-up
 
 STOPPED_BY_HA = "home_assistant"
 NOT_RECORDED = "not_recorded"
@@ -106,6 +107,8 @@ class Reports:
         self._had_error = False
         self._step: CookState | None = None
         self._last_running: float | None = None
+        self._remaining: int | None = None
+        self._asking: str | None = None
         self._stop_seen = False  # we know that a cook ended
         self._stop_looks = 0
         self._last_event: tuple[int, int, int] | None = None
@@ -115,6 +118,11 @@ class Reports:
         self._due: dict[str, float] = {"wifi": 0.0, "counters": 0.0}
         self._tries: dict[str, int] = {}
         self._task: asyncio.Task[None] | None = None
+
+    @property
+    def finding_cause(self) -> bool:
+        """Return True while we still have to ask why it stopped."""
+        return "stop" in self._due or self._asking == "stop"
 
     def note_stop_command(self) -> None:
         """Home Assistant stopped the Joule. The Joule doesn't record that."""
@@ -153,6 +161,9 @@ class Reports:
             if not self._running:
                 self.cook = {}
                 self._stopped_by_us = False
+                self._remaining = None
+            elif not new_link:
+                self._note_moments(state, now)
             if not self._running or state.program_step != self._step:
                 self._plan("cook", now + COOK_DELAY)
             self._last_running = now
@@ -168,6 +179,7 @@ class Reports:
                 self._stop_looks = 0
                 self._plan("stop", now + STOP_DELAY)
         self._running = running
+        self._remaining = state.time_remaining_seconds
         self._step = state.program_step
         self._had_error = state.has_error
 
@@ -185,6 +197,20 @@ class Reports:
             self._task = asyncio.create_task(self._ask(name))
             return
 
+    def _note_moments(self, state: JouleState, now: float) -> None:
+        """Note what we see happen. The Joule never tells when food was added."""
+        if state.program_step != CookState.COOKING:
+            return
+        if self._step == CookState.WAITING_FOR_FOOD:
+            self.cook = {**self.cook, "food_added": self._at(0.0)}
+        elif self._step == CookState.COOKING and (
+            self._remaining and not state.time_remaining_seconds
+        ):
+            # The timer ended. The Joule holds the temperature and keeps
+            # saying "cooking", so nothing else shows this.
+            self.cook = {**self.cook, "cook_finished": self._at(0.0)}
+            self._plan("cook", now + COOK_DELAY)
+
     def _plan(self, name: str, when: float) -> None:
         self._due[name] = when
         self._tries[name] = 0
@@ -192,6 +218,7 @@ class Reports:
     async def _ask(self, name: str) -> None:
         """Ask one thing; try again later if that fails, but not for ever."""
         planned = self._due.pop(name, None)
+        self._asking = name
         try:
             await getattr(self, f"_read_{name}")()
         except JouleConnectionError as err:
@@ -217,6 +244,8 @@ class Reports:
                 self._due[name] = time.monotonic() + DAY
         else:
             self._tries[name] = 0
+        finally:
+            self._asking = None
         self._on_change()
 
     async def _one(self, request: str, reply: str, **kwargs: Any) -> list[Any]:
@@ -226,16 +255,18 @@ class Reports:
             )
         )
 
-    # Times. The Joule's own clock can be weeks off, so only its differences
-    # are used: how long ago something happened.
+    # Times. The Joule's clock counts milliseconds since it got power, so only
+    # differences are used: how long ago something happened.
 
     def _age(self, stamp: int) -> float | None:
         """Return how many seconds ago this was, or None if we can't tell."""
         clock = self._client.joule_clock
         if not stamp or not clock:
             return None
-        age = clock + (time.monotonic() - self._client.joule_clock_at) - stamp
-        return max(age, 0.0) if age >= -CLOCK_MARGIN else None
+        since = (clock - stamp) % CLOCK_WRAP
+        if since > CLOCK_WRAP - CLOCK_MARGIN * 1000:
+            since = 0  # a moment newer than the latest reading
+        return since / 1000 + time.monotonic() - self._client.joule_clock_at
 
     @staticmethod
     def _at(age: float | None) -> datetime | None:
@@ -244,26 +275,28 @@ class Reports:
         return (dt_util.utcnow() - timedelta(seconds=age)).replace(microsecond=0)
 
     async def _read_stop(self) -> None:
-        """Read why the Joule stopped, and check that it is about this stop."""
-        reply = (await self._one("listRecentEventsRequest", "listRecentEventsReply"))[-1]
-        known, event = self._last_event, None
-        age = self._age(reply.eventTimestamp)
-        if reply.eventType != pb.NO_EVENT:
-            event = (reply.eventType, reply.eventReason, reply.eventTimestamp)
-        if event is None or not self._stop_seen:
-            is_new = event is not None and event != known
-        elif age is not None and self._last_running is not None:
-            is_new = age <= time.monotonic() - self._last_running + CLOCK_MARGIN
-        else:
-            is_new = known is not None and event != known
+        """Read why the Joule stopped.
 
-        if is_new:
-            self._last_event = event
-            self.stop_is_current = self._stop_seen or known is not None
-            self.stop_reason = REASONS.get(reply.eventReason, OTHER_REASON)
-            self.stop_time = self._at(age) or (
-                self.stop_time if self._stop_seen else None
+        The Joule keeps one stop, and wipes it when a cook starts or when Home
+        Assistant stops it. So a stop that we have not seen before is the latest.
+        """
+        reply = (await self._one("listRecentEventsRequest", "listRecentEventsReply"))[-1]
+        _LOGGER.debug("Joule last stop: %s", str(reply).replace("\n", " "))
+        event = None
+        if reply.eventType != pb.NO_EVENT:
+            event = (
+                reply.eventType,
+                reply.eventReason,
+                reply.eventTimestamp,
+                reply.feedId,
+                reply.sequenceNumber,
             )
+        if event is not None and event != self._last_event:
+            self._last_event = event
+            self.stop_is_current = True
+            self.stop_reason = REASONS.get(reply.eventReason, OTHER_REASON)
+            if not self._stop_seen or self.stop_time is None:
+                self.stop_time = await self._stop_moment(reply.eventTimestamp)
             self._stop_seen = False
             return
         if not self._stop_seen:
@@ -272,28 +305,40 @@ class Reports:
         if self._stop_looks < 2:
             self._due["stop"] = time.monotonic() + STOP_SECOND_LOOK
             return
-        self._last_event = event
         self._stop_seen = False
-        if self._stopped_by_us:
-            self.stop_reason = STOPPED_BY_HA
-        elif event is None or age is not None:
-            self.stop_reason = NOT_RECORDED
-        # Otherwise there is an event, but we can't tell if it is this one.
+        self.stop_reason = STOPPED_BY_HA if self._stopped_by_us else NOT_RECORDED
+
+    async def _stop_moment(self, after_start: int) -> datetime | None:
+        """Return when it stopped. The Joule counts that from the cook's start."""
+        try:
+            times = await self._ask_cook_times()
+        except JouleConnectionError:
+            return None
+        age = self._age(times.programStartedTimestamp) if times else None
+        if age is None or age < after_start / 1000 - CLOCK_MARGIN:
+            return None
+        return self._at(max(age - after_start / 1000, 0.0))
+
+    async def _ask_cook_times(self, **kwargs: Any) -> Any:
+        """Return the Joule's times for this cook, or None if it has none."""
+        reply = (await self._one("getCookEventsRequest", "getCookEventsReply", **kwargs))[-1]
+        _LOGGER.debug("Joule cook times: %s", str(reply).replace("\n", " "))
+        return reply.cookEvents if reply.result == pb.CS_SUCCESS else None
 
     async def _read_cook(self) -> None:
         """Read when this cook started, got hot, and so on."""
-        reply = (
-            await self._one(
-                "getCookEventsRequest", "getCookEventsReply", while_running=True
-            )
-        )[-1]
-        if reply.result != pb.CS_SUCCESS:
-            raise JouleConnectionError(f"no cook times (code {reply.result})")
-        self.cook = {
-            key: _same(
-                self.cook.get(key), self._at(self._age(getattr(reply.cookEvents, field)))
-            )
+        times = await self._ask_cook_times(while_running=True)
+        if times is None:
+            raise JouleConnectionError("no cook times")
+        new = {
+            key: self._at(self._age(getattr(times, field)))
             for key, field in COOK_TIMES.items()
+        }
+        old, started = self.cook, self.cook.get("cook_started")
+        if started and _same(started, new["cook_started"]) != started:
+            old = {}  # another cook started while we were out of contact
+        self.cook = {
+            key: _same(old.get(key), when) or old.get(key) for key, when in new.items()
         }
 
     async def _read_wifi(self) -> None:

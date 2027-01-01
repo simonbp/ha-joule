@@ -16,7 +16,7 @@ import custom_components.joule.sensor as se
 import custom_components.joule.wifi as wf
 from custom_components.joule.button import JouleIdentifyButton
 from custom_components.joule.config_flow import JouleOptionsFlowHandler
-from custom_components.joule.light_show import COLORS
+from custom_components.joule.light_show import COLORS, MAX_SECONDS
 from tests.test_local_patch import FakeJoule, coord, env, make, ready  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
 
@@ -392,6 +392,7 @@ async def test_light(env, mem):
     mem["busy"] = False; j.error = pb.SOFT_ERROR; await until(lambda: co.has_error)
     await co.async_display_light("green", "solid", 5); assert mem["led"][-1][0] == pb.LED_COLOR_GREEN
     await JouleIdentifyButton(co, co.entry).async_press(); assert mem["led"][-1][0] == pb.LED_COLOR_WHITE
+    await co.async_display_light("blue", "solid", MAX_SECONDS); assert mem["led"][-1][2] == MAX_SECONDS * 1000
     assert co.has_error; n = len(mem["led"])  # the light never hides the fault in Home Assistant
     j.error = pb.NO_ERROR; await until(lambda: not co.has_error); co.client._last_point = None; j.feeding = False
     co._async_wait_for_readings = MagicMock(side_effect=lambda: asyncio.sleep(0))

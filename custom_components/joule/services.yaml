@@ -119,8 +119,9 @@ forget_wifi:
 display_light:
   name: Show Light
   description: >-
-    Shows a color on the Joule for a short time. Then the Joule shows its own
-    light again.
+    Shows a color on the Joule for the time you choose. Then the Joule shows its
+    own light again. Until then, your color can cover the Joule's own status and
+    warning lights. Home Assistant still shows the real status.
   fields:
     device_id:
       name: Device
@@ -173,10 +174,12 @@ display_light:
               label: Double pulse
     duration:
       name: Duration
-      description: How long the light shows.
+      description: >-
+        How long the light shows. Be careful with long times: the Joule may not
+        accept another light before this one ends.
       default: 10
       selector:
         number:
           min: 1
-          max: 30
+          mode: box
           unit_of_measurement: seconds

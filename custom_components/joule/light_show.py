@@ -22,9 +22,9 @@ PATTERNS = {
     "double_pulse": pb.LED_PATTERN_DOUBLE_PULSE,
 }
 
-# Any color may be shown at any time, because the limit brings the Joule's own
-# light back.
-MAX_SECONDS = 30
+# The Joule shows its own light again after the requested time. This is not a
+# safety limit: it is the longest time that fits in the message (about 49 days).
+MAX_SECONDS = (2**32 - 1) // 1000
 DEFAULT_SECONDS = 10
 
 # The light that helps you find the Joule.

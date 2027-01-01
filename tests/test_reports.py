@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
@@ -15,6 +15,7 @@ import custom_components.joule.reports as rp
 import custom_components.joule.sensor as se
 import custom_components.joule.wifi as wf
 from custom_components.joule.button import JouleIdentifyButton
+from custom_components.joule.climate import JouleClimate
 from custom_components.joule.config_flow import JouleOptionsFlowHandler
 from custom_components.joule.light_show import COLORS, MAX_SECONDS
 from tests.test_local_patch import FakeJoule, coord, env, make, ready  # noqa: F401
@@ -269,6 +270,20 @@ async def test_real_cook_of_2027_01_01(env, mem, monkeypatch):
     assert not shown.called and "joule_low_water" not in events()
     await co.async_display_light("purple", "solid", 5); assert mem["led"]
     j.error = pb.HARD_ERROR; await until(lambda: shown.called); assert error.native_value == "hard_error"
+    await co.async_unload()
+
+
+async def test_new_target_after_a_button_stop(env, mem):
+    """The target of the stopped cook must not replace a target set after it."""
+    co, j = await start(env); await settled(co)
+    dial = JouleClimate(co, MagicMock(data={"address": "a"})); dial.async_write_ha_state = MagicMock()
+    await dial.async_set_temperature(temperature=46.1)
+    await co.async_start_cook(target_temp_c=35.0); await cook_then(co, j, mem, lambda: (pb.STOP_PROGRAM, pb.BUTTON_PRESSED, mem["now"]()))
+    assert dial.target_temperature == 46.1
+    await dial.async_set_temperature(temperature=50.0); assert dial.target_temperature == 50.0
+    assert dial.extra_restore_state_data.as_dict() == {"target_temp_c": 50.0}
+    co.async_start_cook = AsyncMock(); await dial.async_turn_on()
+    assert co.async_start_cook.await_args.kwargs["target_temp_c"] == 50.0
     await co.async_unload()
 
 

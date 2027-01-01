@@ -18,7 +18,7 @@ class LastRestart:
 
     def __init__(self) -> None:
         """Initialize."""
-        self.time: datetime | None = None  # what we show
+        self.time: datetime | None = None  # the time to show
         self.latest: datetime | None = None  # the same moment, measured last
 
     def restore(self, time: datetime, latest: datetime) -> None:

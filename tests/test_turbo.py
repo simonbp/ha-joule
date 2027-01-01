@@ -20,7 +20,7 @@ def turbo(monkeypatch, env):
         old(self, cb); self.services.get_service = lambda u: u == lib.UUID_BREVILLE_SERVICE
 
     async def write(self, ch, payload, response=True):
-        pass  # it does not understand us
+        pass  # it does not understand it
 
     monkeypatch.setattr(FakeJoule, "__init__", init); monkeypatch.setattr(FakeJoule, "write_gatt_char", write)
     monkeypatch.setattr(lib.JouleClient, "_start_live_feed", AsyncMock())  # it would wait 5 s for an answer

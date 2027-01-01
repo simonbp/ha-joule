@@ -272,7 +272,7 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
-        """The Joule refuses our key, for example after a factory reset."""
+        """The Joule refuses the saved key, for example after a factory reset."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(

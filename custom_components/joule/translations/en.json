@@ -18,7 +18,7 @@
       },
       "turbo": {
         "title": "Joule Turbo: not tested",
-        "description": "{name} looks like a Breville Joule Turbo. We have not tested this model. It probably does not work.\n\nYou can try it. If you start a cook, stay next to the Turbo. Be ready to stop it by hand.\n\n[What to test and how to report it]({url})\n\nDo you want to continue?"
+        "description": "{name} looks like a Breville Joule Turbo. This model is not tested. It probably does not work.\n\nYou can try it. If you start a cook, stay next to the Turbo. Be ready to stop it by hand.\n\n[What to test and how to report it]({url})\n\nDo you want to continue?"
       },
       "reauth_confirm": {
         "title": "Pair the Joule again",
@@ -33,7 +33,7 @@
     "abort": {
       "already_configured": "This Joule device is already configured in Home Assistant.",
       "no_devices_found": "No Joule sous vide devices found within Bluetooth range. Ensure your Joule is plugged in.",
-      "turbo_failed": "Setup of the Joule Turbo failed. Nothing was saved. You can still use the Breville app.\n\nSetup stopped at: {stage}\n\nThis result helps us. [How to report it]({url})",
+      "turbo_failed": "Setup of the Joule Turbo failed. Nothing was saved. You can still use the Breville app.\n\nSetup stopped at: {stage}\n\nThis result helps the project. [How to report it]({url})",
       "reauth_successful": "The Joule is paired again."
     }
   },

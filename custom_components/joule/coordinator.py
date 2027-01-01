@@ -169,7 +169,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     def available(self) -> bool:
         """Return True if the Joule device is currently available."""
         if self.client.is_connected:
-            # Connected without recent readings means we can't tell its state.
+            # Connected without recent readings means that its state is not known.
             return self.client.has_live_data
         return bool(
             self._was_idle_disconnected
@@ -182,7 +182,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     def resting(self) -> bool:
         """Return True after the idle disconnect.
 
-        Commands still work, but we can't tell what the Joule does now.
+        Commands still work, but nobody can tell what the Joule does now.
         """
         return self._was_idle_disconnected and not self.client.is_connected
 
@@ -221,7 +221,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     @property
     def running_holding_temp_c(self) -> float | None:
-        """Return what the Joule holds now, or None if we did not choose it."""
+        """Return what the Joule holds now, or None if it was not chosen here."""
         if self.entry.options.get(CONF_HOLD_SENT):
             return self.holding_temp_c
         return None
@@ -309,7 +309,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     @property
     def low_water(self) -> bool | None:
-        """Return True if the water is low, None while we find out.
+        """Return True if the water is low, None while the cause is not known.
 
         The library assumes low water for any error with the motor stopped.
         Once the Joule has named another cause, believe the Joule.
@@ -372,7 +372,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self.hass.async_create_task(self._async_try_to_connect())
 
     async def _async_try_to_connect(self) -> None:
-        """Connect in the background. If that fails, we try again later."""
+        """Connect in the background. If that fails, try again later."""
         try:
             await self.async_ensure_connected()
         except Exception as err:  # noqa: BLE001
@@ -452,7 +452,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     @callback
     def _start_timer_by_itself(self) -> None:
-        """Start the timer, unless we are already trying."""
+        """Start the timer, unless a try already runs."""
         if self._auto_start_task is None or self._auto_start_task.done():
             self._auto_start_task = self.hass.async_create_task(
                 self._async_auto_start()
@@ -736,7 +736,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 and self.client.login_refusals >= REFUSALS_BEFORE_PAIRING
             ):
                 if self.client.login_refusals == REFUSALS_BEFORE_PAIRING:
-                    _LOGGER.warning("The Joule refuses our key. Pair it again")
+                    _LOGGER.warning("The Joule refuses the saved key. Pair it again")
                 self.entry.async_start_reauth(self.hass)
 
     async def async_start_cook(
@@ -819,7 +819,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     async def async_stop_cook(self) -> None:
         """Stop heating and circulating."""
-        with joule_errors("We can't tell if the Joule stopped"):
+        with joule_errors("Can't tell if the Joule stopped"):
             await self.async_ensure_connected()
             await self.client.stop_cook()
         self.reports.note_stop_command()
@@ -890,7 +890,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 result = await self.client.saved_wifi(forget)
         except HomeAssistantError:
             if forget:
-                self.reports.set_wifi(None)  # we can't tell what is left
+                self.reports.set_wifi(None)  # nobody can tell what is left
             raise
         self.reports.set_wifi(result)
         return result
@@ -931,7 +931,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         )
 
     async def async_pair(self, timeout: float = 30.0) -> bool:
-        """Pair with the top button. Return True if we got a key."""
+        """Pair with the top button. Return True if the Joule gave a key."""
         await self.async_ensure_connected()
         _LOGGER.info(
             "Starting key exchange with Joule (%s). Please press the top button on Joule within %ds to confirm proximity.",

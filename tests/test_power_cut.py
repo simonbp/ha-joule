@@ -29,7 +29,7 @@ def after_cut(co, j, mem):
 
 
 def remember(co, started_ago, back_ago, seen_ago=None):
-    """What we knew before: the cook's start, and when the power came back."""
+    """What was known before: the cook's start, and when the power came back."""
     now = dt_util.utcnow()
     co.reports._cook_start = now - timedelta(minutes=started_ago) if started_ago else None
     co.reports._seen_running = now - timedelta(minutes=seen_ago) if seen_ago else None
@@ -54,7 +54,7 @@ async def test_a_power_cut_is_named_and_the_cook_does_not_start_again(env, mem, 
 
 @pytest.mark.parametrize("started,back,seen,minutes", [
     (300, 10, None, 270),     # ran 20 min, then 4 h 30 min without power
-    (300, 10, 275, 265),      # we saw it run later than it saved
+    (300, 10, 275, 265),      # it was seen running later than it saved
     (20.5, 0.2, None, 0.3),   # a short cut
     (None, 10, None, None),   # start unknown
     (300, None, None, None),  # return unknown

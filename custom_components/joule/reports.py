@@ -102,7 +102,7 @@ def _same(old: datetime | None, new: datetime | None) -> datetime | None:
 
 
 class Reports:
-    """What the Joule told us, and when to ask again. None means: can't tell."""
+    """What the Joule told, and when to ask again. None means: can't tell."""
 
     def __init__(
         self, client: PatchedJouleClient, on_change: Callable[[], None]
@@ -127,7 +127,7 @@ class Reports:
         self._last_running: float | None = None
         self._remaining: int | None = None
         self._asking: str | None = None
-        self._stop_seen = False  # we know that a cook ended
+        self._stop_seen = False  # a cook has ended
         self._stop_looks = 0
         self._last_event: tuple[int, ...] | None = None
         self.stop_is_current = False  # nothing has started since that stop
@@ -142,7 +142,7 @@ class Reports:
 
     @property
     def finding_cause(self) -> bool:
-        """Return True while we still have to ask why it stopped."""
+        """Return True while the reason of a stop is not known yet."""
         return "stop" in self._due or self._asking == "stop"
 
     @property
@@ -209,7 +209,7 @@ class Reports:
         else:
             self._due.pop("cook", None)
             if self._running:
-                # Until we know the new reason, don't show the old one.
+                # Until the new reason is known, don't show the old one.
                 self._stop_seen = True
                 self.stop_reason = None
                 seen_live = now - (self._last_running or 0.0) < 10.0
@@ -279,7 +279,7 @@ class Reports:
             )
 
     def _note_moments(self, state: JouleState, now: float) -> None:
-        """Note what we see happen. The Joule never tells when food was added."""
+        """Note what happens. The Joule never tells when food was added."""
         if state.program_step != CookState.COOKING:
             return
         if self._step == CookState.WAITING_FOR_FOOD:
@@ -369,7 +369,7 @@ class Reports:
     # differences are used: how long ago something happened.
 
     def _age(self, stamp: int) -> float | None:
-        """Return how many seconds ago this was, or None if we can't tell."""
+        """Return how many seconds ago this was, or None if nobody can tell."""
         clock = self._client.joule_clock
         if not stamp or not clock:
             return None
@@ -388,7 +388,7 @@ class Reports:
         """Read why the Joule stopped.
 
         The Joule keeps one stop, and wipes it when a cook starts or when Home
-        Assistant stops it. So a stop that we have not seen before is the latest.
+        Assistant stops it. So a stop that is new here is the latest.
         """
         reply = (await self._one("listRecentEventsRequest", "listRecentEventsReply"))[-1]
         _LOGGER.debug("Joule last stop: %s", str(reply).replace("\n", " "))
@@ -432,9 +432,9 @@ class Reports:
         return self._at(max(age - after_start / 1000, 0.0))
 
     def _power_loss_moment(self, after_start: int) -> datetime | None:
-        """Return about when the power went off, or None if we can't tell.
+        """Return about when the power went off, or None if nobody can tell.
 
-        The Joule forgets when the cook started, but we may know it. It saves
+        The Joule forgets when the cook started, but it may be saved here. It saves
         how long the cook ran about once a minute, so this can be a little early.
         """
         start, back = self._cook_start, self.last_restart.time
@@ -464,7 +464,7 @@ class Reports:
         }
         old, started = self.cook, self.cook.get("cook_started")
         if started and _same(started, new["cook_started"]) != started:
-            old = {}  # another cook started while we were out of contact
+            old = {}  # another cook started while there was no contact
         self.cook = {
             key: _same(old.get(key), when) or old.get(key) for key, when in new.items()
         }

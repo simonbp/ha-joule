@@ -41,7 +41,7 @@ async def async_setup_entry(
 
 
 class JouleTargetData(ExtraStoredData):
-    """What we know about the cook, kept across restarts and reloads."""
+    """The known facts about the cook, kept across restarts and reloads."""
 
     def __init__(
         self,
@@ -167,7 +167,7 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
 
     @property
     def hvac_mode(self) -> HVACMode | None:
-        """Return current HVAC mode, or None if we can't tell."""
+        """Return current HVAC mode, or None if nobody can tell."""
         if self.coordinator.resting:
             return None
         if self.coordinator.is_cooking:
@@ -215,9 +215,9 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
         if hvac_mode == HVACMode.OFF:
             await self.coordinator.async_stop_cook()
 
-        # Compare with the target that the Joule got from us. After a restart of
+        # Compare with the target that Home Assistant sent to the Joule. After a restart of
         # Home Assistant that is not known, so send the new one. Send it before
-        # we show it: if that fails, the old target stays on the screen.
+        # it is shown: if that fails, the old target stays on the screen.
         cooking = self.coordinator.is_cooking
         if cooking and self._running_target != target_temp:
             await self.coordinator.async_set_temperature(target_temp)

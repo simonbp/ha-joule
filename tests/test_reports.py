@@ -311,7 +311,7 @@ async def test_finished_timer_is_found_after_a_restart(env, mem):
     mem["cook"] = {"programStartedTimestamp": mem["now"]() - 400_000, "cookFinishedTimestamp": mem["now"]() - 100_000}
     mem["left"] = 0; co, j = await start(env); j.step = pb.COOK
     await until(lambda: co.timer_done); assert abs(ago(co.reports.cook["cook_finished"]) - 100) < 3
-    assert co.reports.cook["food_added"] is None  # not seen, so we can't tell
+    assert co.reports.cook["food_added"] is None  # not seen, so nobody can tell
     await co.async_unload()
 
 
@@ -458,7 +458,7 @@ async def test_start_and_stop_during_a_light(env, mem):
 
 
 async def test_light_that_is_not_ours(env, mem):
-    """It can't be cancelled, and we must say that our light does not show."""
+    """It can't be cancelled, and the error must say that the light does not show."""
     co, j = await start(env); await settled(co); mem["light"] = ("led", time.monotonic() + 60)
     with pytest.raises(HomeAssistantError, match="cannot cancel"):
         await co.async_display_light("blue", "solid", 5)

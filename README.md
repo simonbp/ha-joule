@@ -1,13 +1,13 @@
 # Home Assistant Joule Integration (`ha-joule`), patched copy
 
-This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 1.0.4. arcsur did the original work. This is not an official release. We tested the changes on one original ChefSteps Joule with firmware 123. The Breville Joule Turbo probably does not work. See [Joule Turbo: testers wanted](#joule-turbo-testers-wanted).
+This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 1.0.4. arcsur did the original work. This is not an official release. I tested the changes on one original ChefSteps Joule with firmware 123. The Breville Joule Turbo probably does not work. See [Joule Turbo: testers wanted](#joule-turbo-testers-wanted).
 
 **What this copy adds or changes**
 
 - **Connection:** It uses one connection at a time and recovers faster after a drop. It shows no state until it gets new readings.
 - **Stop reason:** Sensors show why and when the last cook stopped. Error notices give the cause when the Joule reports it.
 - **Cook times:** After a drop, it reads the cook times from the Joule again.
-- **Stop with the button:** Hold the top button for about 2 seconds. A short press does not stop the Joule that we tested. Home Assistant shows a normal stop, not an error.
+- **Stop with the button:** Hold the top button for about 2 seconds. A short press does not stop the Joule that I tested. Home Assistant shows a normal stop, not an error.
 - **Target temperature:** The temperature of the last cook is the default for the next one. You can change it until the timer ends. A change does not end the timer.
 - **Cook time:** The Joule gets the cook time at the start and runs the timer itself. If Home Assistant stops, press **Food added** when it is back. If the Joule refuses the cook time at the start, Home Assistant keeps it until you add food.
 - **Power cut:** If the Joule loses power during a cook, it stays off when the power returns. Home Assistant does not start it again. A notice tells you this and, if it is known, how long the power was off. The **Time without power** sensor shows the same time. Check the food before you start again.
@@ -27,12 +27,12 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 
 - Your light covers the Joule's own lights, also a red warning. Be careful with long times. Home Assistant still shows the real status and the errors.
 - During a light, the first short press of the top button only ends the light. If you must press the button to confirm a cook, cancel the light first.
-- To stop a cook during a light, hold the top button for about 2 seconds. We tested this.
+- To stop a cook during a light, hold the top button for about 2 seconds. I tested this.
 
 **Known limits**
 
 - This version needs Home Assistant 2026.11 or later.
-- We have not seen an automatic low-water stop with this version. Do not rely on it for safety.
+- I have not seen an automatic low-water stop with this version. Do not rely on it for safety.
 - Home Assistant can restart after the timer ends, while the Joule still holds the temperature. Then a "timer finished" automation can run a second time. If it restarts while the Joule waits for food, a "water is ready" automation can also run a second time.
 - If Home Assistant stops without a normal shutdown while the timer runs, it can forget the cook time. The timer continues. But you cannot change the target until the timer ends, because that would end the timer.
 - The first time that this version sees a Joule that has had power for more than 49 days, the **Last restart** time can be wrong. The clock in the Joule starts again after that time.
@@ -54,14 +54,14 @@ Complete Home Assistant integration for **ChefSteps** and **Breville Joule** sou
 
 | Model | Status |
 |---|---|
-| **Original ChefSteps Joule** (`CS10001`, `CS20001`) | Works. We tested one with firmware 123. |
+| **Original ChefSteps Joule** (`CS10001`, `CS20001`) | Works. I tested one with firmware 123. |
 | **Breville Joule Turbo** (`CS30001` in the original project, `BSV600` at Breville) | Not tested. It probably does not work. |
 
 ### Joule Turbo: testers wanted
 
-The original project lists the Joule Turbo as supported. We found no report of a test on a real one. This integration sends the same message format to both models. We do not know if a Turbo understands it. We think that it probably does not. We do not have a Turbo.
+The original project lists the Joule Turbo as supported. I found no report of a test on a real one. This integration sends the same message format to both models. I do not know if a Turbo understands it. I think that it probably does not. I do not have a Turbo.
 
-You can try it. Setup tells you that we have not tested the Turbo. Then you can continue or stop. Saved Wi-Fi, light, restart, stop reason, cook times and wear counters work only on the original Joule.
+You can try it. Setup tells you that the Turbo is not tested. Then you can continue or stop. Saved Wi-Fi, light, restart, stop reason, cook times and wear counters work only on the original Joule.
 
 **Be careful:** Put the Turbo in water. Stay next to it during a test. Be ready to stop it by hand.
 
@@ -73,7 +73,7 @@ Do these tests in this order. Stop at the first test that fails.
 4. Start a cook again and change the target temperature.
 5. Start a cook with a timer.
 
-Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test that failed and the firmware version of your Turbo. If setup finished, add the diagnostics file: **Settings > Devices & services > Joule > ⋮ > Download diagnostics**. Our part of the file has no address, serial number, key, device name or Wi-Fi name. Home Assistant adds details about your system. Read the file before you share it.
+Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test that failed and the firmware version of your Turbo. If setup finished, add the diagnostics file: **Settings > Devices & services > Joule > ⋮ > Download diagnostics**. The Joule part of the file has no address, serial number, key, device name or Wi-Fi name. Home Assistant adds details about your system. Read the file before you share it.
 
 ---
 

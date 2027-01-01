@@ -458,7 +458,7 @@ class JoulePressureSensor(JouleEntity, SensorEntity):
 
 
 class JouleCookTimeSensor(JouleReportSensor):
-    """One moment of the current cook, or of the latest one we saw."""
+    """One moment of the current cook, or of the latest one that was seen."""
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
 

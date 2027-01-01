@@ -268,7 +268,7 @@ async def test_a_refused_start_keeps_the_choice(kept, program):
 
 @pytest.mark.parametrize("sent,shown", [(True, 48.0), (False, None)])
 async def test_what_it_shows_while_it_holds(env, mem, kept, program, sent, shown):
-    """Also after a restart. If somebody else started it, we can't tell the temperature."""
+    """Also after a restart. If somebody else started it, the temperature is not known."""
     co, j, d = await kept({"after_timer": "hold", "holding_temperature": 48.0, "hold_sent": sent})
     co._save_after_timer(sent=sent); j.step = pb.WAIT_FOR_REMOVE_FOOD; await heating(co)
     co.entry.options = {**co.entry.options, "hold_sent": sent}

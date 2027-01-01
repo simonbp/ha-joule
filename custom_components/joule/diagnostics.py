@@ -28,7 +28,7 @@ READINGS = (
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
-    """Return what we know about this Joule and its connection."""
+    """Return what is known about this Joule and its connection."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     client = coordinator.client
     state = client.state

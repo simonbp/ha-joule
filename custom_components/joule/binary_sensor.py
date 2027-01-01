@@ -56,7 +56,7 @@ async def async_setup_entry(
 
 
 class JouleConnectedSensor(JouleEntity, BinarySensorEntity):
-    """Whether we can reach the Joule. It also works when we can't."""
+    """Whether the Joule is in reach. It also works when it is not."""
 
     _attr_translation_key = "connected"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY

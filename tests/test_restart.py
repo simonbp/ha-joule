@@ -19,7 +19,7 @@ from tests.test_wifi import joule as wifi_joule  # noqa: F401
 
 @pytest.fixture
 def updates(monkeypatch):
-    """Record what we tell the Joule about a running cook, and accept it."""
+    """Record what the Joule gets told about a running cook, and accept it."""
     sent, old = [], FakeJoule.write_gatt_char
 
     async def write(self, ch, payload, response=True):

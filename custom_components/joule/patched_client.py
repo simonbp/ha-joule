@@ -32,6 +32,7 @@ from joule_ble.const import UUID_BREVILLE_SERVICE
 from .ask import JouleInterrupted, Questions
 from .drop_record import DropRecord
 from .light_show import CancelLight, ShowLight
+from .restart import RestartJoule
 from .wifi import SavedWifi
 
 _LOGGER = logging.getLogger(__name__)
@@ -203,6 +204,10 @@ class PatchedJouleClient(JouleClient):
         self._pending_cook_time_seconds = seconds
         if self._state.target_temp_c is None:
             self._state.target_temp_c = target_temp_c
+
+    async def restart(self) -> None:
+        """Restart the Joule. Returns when it has dropped the link."""
+        await self.run_questions(RestartJoule(self))
 
     async def saved_wifi(
         self, forget: bool | set[str] = False, background: bool = False

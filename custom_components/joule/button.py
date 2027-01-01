@@ -15,7 +15,7 @@ from joule_ble import CookState
 
 from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
-from .entity import JouleEntity
+from .entity import JouleEntity, is_turbo
 
 
 async def async_setup_entry(
@@ -31,6 +31,8 @@ async def async_setup_entry(
         JouleClearErrorButton(coordinator, entry),
         JoulePairButton(coordinator, entry),
     ]
+    if not is_turbo(coordinator, entry):
+        buttons.append(JouleRestartButton(coordinator, entry))
     # Older versions had a temporary "Connection check" button. Remove what is left.
     registry = er.async_get(hass)
     if old := registry.async_get_entity_id(
@@ -119,3 +121,21 @@ class JoulePairButton(JouleEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Trigger pairing."""
         await self.coordinator.async_pair()
+
+
+class JouleRestartButton(JouleEntity, ButtonEntity):
+    """Button to restart the Joule. It refuses while the Joule runs."""
+
+    _attr_device_class = ButtonDeviceClass.RESTART
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize button."""
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.data['address']}_restart"
+
+    async def async_press(self) -> None:
+        """Restart the Joule."""
+        await self.coordinator.async_restart()

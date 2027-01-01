@@ -418,6 +418,7 @@ def _setup_stubs() -> None:
 
     class ButtonDeviceClass(StrEnum):
         IDENTIFY = "identify"
+        RESTART = "restart"
 
     class ButtonEntityDescription:
         def __init__(self, **kwargs):

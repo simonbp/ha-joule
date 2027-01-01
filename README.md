@@ -9,6 +9,8 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 - **Cook times:** After a drop, it reads the cook times from the Joule again.
 - **Stop with the button:** Hold the top button for about 2 seconds. A short press does not stop the Joule that we tested. Home Assistant shows a normal stop, not an error.
 - **Target temperature:** The temperature of the last cook is the default for the next one. You can change it at any time.
+- **Cook time:** The Joule gets the cook time when you add food. If Home Assistant restarts before that, it still knows the cook time.
+- **Restart:** A button restarts the Joule, as if you unplug it for a moment. It does not work during a cook.
 - **Saved Wi-Fi:** A sensor shows how many networks the Joule has saved. `joule.forget_wifi` can erase them. Then you can control the Joule only over Bluetooth. You cannot undo this. To use Wi-Fi again, set it up in the Breville app.
 - **Light:** `joule.display_light` shows a color for the time you choose (10 seconds by default). A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Then the Joule shows its own light again.
 - **Wear counters:** There are nine diagnostic sensors. They are off by default.
@@ -23,7 +25,8 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 
 - This version needs Home Assistant 2026.11 or later.
 - We have not seen an automatic low-water stop with this version. Do not rely on it for safety.
-- Home Assistant can restart after the timer ends, while the Joule still holds the temperature. Then a "timer finished" automation can run a second time.
+- Home Assistant can restart after the timer ends, while the Joule still holds the temperature. Then a "timer finished" automation can run a second time. If it restarts while the Joule waits for food, a "water is ready" automation can also run a second time.
+- If Home Assistant stops without a normal shutdown, for example after a power failure, it can lose the cook time. Then the Joule holds the temperature without a timer.
 
 The rest of this page is the original description.
 
@@ -46,7 +49,7 @@ Complete Home Assistant integration for **ChefSteps** and **Breville Joule** sou
 
 The original project lists the Joule Turbo as supported. We found no report of a test on a real one. This integration sends the same message format to both models. We do not know if a Turbo understands it. We think that it probably does not. We do not have a Turbo.
 
-You can try it. Setup tells you that we have not tested the Turbo. Then you can continue or stop. Saved Wi-Fi, light, stop reason, cook times and wear counters work only on the original Joule.
+You can try it. Setup tells you that we have not tested the Turbo. Then you can continue or stop. Saved Wi-Fi, light, restart, stop reason, cook times and wear counters work only on the original Joule.
 
 **Be careful:** Put the Turbo in water. Stay next to it during a test. Be ready to stop it by hand.
 
@@ -110,6 +113,7 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 | **Button** | `button.<name>_food_added` | Confirms food dropped and starts cook timer. |
 | **Button** | `button.<name>_identify_device` | Flashes indicator LED and beeps circulator. |
 | **Button** | `button.<name>_clear_error` | Clears soft errors / faults. |
+| **Button** | `button.<name>_restart` | Restarts the Joule. Not during a cook. Original Joule only. |
 | **Number** | `number.<name>_target_cook_time` | Desired cook timer duration in minutes. |
 | **Switch** | `switch.<name>_auto_start_timer_when_at_temp` | Automatically start cook timer once water reaches temp. |
 

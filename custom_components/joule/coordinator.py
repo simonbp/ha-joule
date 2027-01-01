@@ -57,6 +57,8 @@ FAULT_TEXT = {
 }
 
 CAUSE_WAIT = 10.0  # seconds; then warn without a cause
+RESTART_WAIT = 60.0  # seconds for the Joule to come back after a restart
+RESTART_PAUSE = 2.0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -629,6 +631,27 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             raise HomeAssistantError(f"Joule Wi-Fi: {err}") from err
         self.reports.set_wifi(result)
         return result
+
+    async def async_restart(self) -> None:
+        """Restart the Joule, and wait until it sends readings again."""
+        try:
+            await self._async_wait_for_readings()
+            await self.client.restart()
+        except JouleConnectionError as err:
+            raise HomeAssistantError(f"Joule restart: {err}") from err
+        end = time.monotonic() + RESTART_WAIT
+        while time.monotonic() < end:
+            await asyncio.sleep(RESTART_PAUSE)
+            if self.client.has_live_data:
+                return
+            try:
+                await self.async_ensure_connected()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("The Joule is not back yet: %s", err)
+        raise HomeAssistantError(
+            "The Joule restarted, but it did not connect again. "
+            "Unplug it for 10 seconds, then plug it in."
+        )
 
     async def async_pair(self, timeout: float = 30.0) -> None:
         """Initiate physical button pairing / key exchange with the Joule."""

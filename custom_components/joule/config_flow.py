@@ -21,6 +21,7 @@ from joule_ble import (
     JouleBluetoothDeviceData,
     JouleClient,
     JouleConnectionError,
+    JouleModel,
     JouleTimeoutError,
 )
 
@@ -31,6 +32,7 @@ from .const import (
     DEFAULT_IDLE_TIMEOUT,
     DEFAULT_NAME,
     DOMAIN,
+    TURBO_URL,
     UUID_BREVILLE_SERVICE,
     UUID_CHEFSTEP_STREAM_SERVICE,
 )
@@ -51,6 +53,8 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._discovered_devices: dict[str, BluetoothServiceInfoBleak] = {}
         self._client: JouleClient | None = None
         self._name: str = DEFAULT_NAME
+        self._turbo_accepted = False
+        self._failures = 0
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
@@ -121,12 +125,35 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    def _looks_like_turbo(self) -> bool:
+        """Return True if the advertisement is from a Joule Turbo."""
+        assert self._discovery_info is not None
+        info = JouleBluetoothDeviceData().update(
+            self._discovery_info.device, self._discovery_info.advertisement
+        )
+        return info is not None and info.model == JouleModel.JOULE_TURBO
+
+    async def async_step_turbo(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Say that the Turbo is untested. The person decides."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="turbo",
+                description_placeholders={"name": self._name, "url": TURBO_URL},
+            )
+        self._turbo_accepted = True
+        return await self.async_step_pair()
+
     async def async_step_pair(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Perform BLE connection and authenticated pairing."""
         errors: dict[str, str] = {}
         assert self._discovery_info is not None
+
+        if not self._turbo_accepted and self._looks_like_turbo():
+            return await self.async_step_turbo()
 
         if user_input is None:
             return self.async_show_form(
@@ -143,12 +170,18 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else None
         )
         client = JouleClient(ble_device, recipient_address=recipient_addr)
+        stage = "connect"
 
         try:
             # Connect without auto-starting cook feed so pairing is not blocked
             await client.connect(timeout=15.0, auto_start_feed=False)
 
+            if client.is_breville_profile is True and not self._turbo_accepted:
+                await client.disconnect()
+                return await self.async_step_turbo()
+
             # Identify circulator to read device info
+            stage = "identify"
             dev_info = None
             try:
                 dev_info = await client.identify()
@@ -159,6 +192,8 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
 
             # Perform pairing / key exchange: prompts user with flashing LED to press top button
+            identified = dev_info is not None
+            stage = "pair, identified" if identified else "pair, not identified"
             auth_data = await client.start_key_exchange(timeout=30.0)
 
             # If initial identify query was gated behind pairing, re-try identify now
@@ -214,6 +249,20 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         finally:
             if client.is_connected:
                 await client.disconnect()
+
+        self._failures += 1
+        if self._turbo_accepted and self._failures > 1:
+            # Say how far it got, so that it can be reported.
+            _LOGGER.warning(
+                "Joule Turbo setup stopped at: %s (%s)", stage, errors["base"]
+            )
+            return self.async_abort(
+                reason="turbo_failed",
+                description_placeholders={
+                    "stage": f"{stage} ({errors['base']})",
+                    "url": TURBO_URL,
+                },
+            )
 
         return self.async_show_form(
             step_id="pair",

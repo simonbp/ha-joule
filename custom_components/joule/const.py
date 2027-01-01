@@ -39,6 +39,9 @@ MAX_TEMP_C = 98.0
 UUID_CHEFSTEP_STREAM_SERVICE = "700b4321-9836-4383-a2b2-31a9098d1473"
 UUID_BREVILLE_SERVICE = "c6f2d9e3-49e7-4125-9014-bfc6d669ff00"
 
+# Where to read and report what works on a Joule Turbo
+TURBO_URL = "https://github.com/simonbp/ha-joule/blob/patched/README.md#joule-turbo-testers-wanted"
+
 # Custom Events
 EVENT_WATER_AT_TEMPERATURE = f"{DOMAIN}_water_at_temperature"
 EVENT_COOK_COMPLETED = f"{DOMAIN}_cook_completed"

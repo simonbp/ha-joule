@@ -15,6 +15,10 @@
       "pair": {
         "title": "Pairing Joule",
         "description": "Click Submit to begin pairing with **{name}**. When the top LED light begins flashing, press the button on the top of the Joule within 30 seconds to confirm proximity."
+      },
+      "turbo": {
+        "title": "Joule Turbo: not tested",
+        "description": "{name} looks like a Breville Joule Turbo. We have not tested this model. It probably does not work.\n\nYou can try it. If you start a cook, stay next to the Turbo. Be ready to stop it by hand.\n\n[What to test and how to report it]({url})\n\nDo you want to continue?"
       }
     },
     "error": {
@@ -24,7 +28,8 @@
     },
     "abort": {
       "already_configured": "This Joule device is already configured in Home Assistant.",
-      "no_devices_found": "No Joule sous vide devices found within Bluetooth range. Ensure your Joule is plugged in."
+      "no_devices_found": "No Joule sous vide devices found within Bluetooth range. Ensure your Joule is plugged in.",
+      "turbo_failed": "Setup of the Joule Turbo failed. Nothing was saved. You can still use the Breville app.\n\nSetup stopped at: {stage}\n\nThis result helps us. [How to report it]({url})"
     }
   },
   "options": {

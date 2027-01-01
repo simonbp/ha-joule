@@ -14,7 +14,7 @@ from joule_ble import CookState
 
 from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
-from .entity import JouleEntity
+from .entity import JouleEntity, is_turbo
 
 
 async def async_setup_entry(
@@ -24,15 +24,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up Joule buttons from a config entry."""
     coordinator: JouleDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(
-        [
-            JouleFoodAddedButton(coordinator, entry),
-            JouleIdentifyButton(coordinator, entry),
-            JouleClearErrorButton(coordinator, entry),
-            JoulePairButton(coordinator, entry),
-            JouleConnectionCheckButton(coordinator, entry),
-        ]
-    )
+    buttons: list[ButtonEntity] = [
+        JouleFoodAddedButton(coordinator, entry),
+        JouleIdentifyButton(coordinator, entry),
+        JouleClearErrorButton(coordinator, entry),
+        JoulePairButton(coordinator, entry),
+    ]
+    if not is_turbo(coordinator, entry):
+        buttons.append(JouleConnectionCheckButton(coordinator, entry))
+    async_add_entities(buttons)
 
 
 class JouleFoodAddedButton(JouleEntity, ButtonEntity):

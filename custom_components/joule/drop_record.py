@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import deque
+from collections import Counter, deque
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,6 +68,10 @@ class DropRecord:
         """We collected a message."""
         self.note("read" if got_data else "read (empty)")
         self._unread_since = None
+
+    def summary(self) -> dict[str, int]:
+        """Count what happened on this connection, by kind. For diagnostics."""
+        return dict(Counter(text for _, text in self._events))
 
     def _note_freeze(self, now: float) -> None:
         late = now - self._last_tick - TICK

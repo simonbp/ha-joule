@@ -1,6 +1,6 @@
 # Home Assistant Joule Integration (`ha-joule`), patched copy
 
-This is a modified copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 1.0.4, which did the original work. It is not an official release. The changes were tested on one original ChefSteps Joule (firmware 123). They have not been tested on a Breville Joule Turbo.
+This is a modified copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 1.0.4, which did the original work. It is not an official release. The changes were tested on one original ChefSteps Joule (firmware 123). The Breville Joule Turbo probably does not work; see [Joule Turbo: testers wanted](#joule-turbo-testers-wanted).
 
 **What this copy adds or changes**
 
@@ -29,8 +29,27 @@ Complete Home Assistant integration for **ChefSteps** and **Breville Joule** sou
 
 ## Supported Hardware
 
-- **Original ChefSteps Joule** (`CS10001`, `CS20001`)
-- **Breville Joule Turbo** (`CS30001`)
+| Model | Status |
+|---|---|
+| **Original ChefSteps Joule** (`CS10001`, `CS20001`) | Works. This copy was tested on one, with firmware 123. |
+| **Breville Joule Turbo** (`CS30001` in the original project, `BSV600` at Breville) | Not tested. Probably does not work. |
+
+### Joule Turbo: testers wanted
+
+The original project lists the Joule Turbo as supported. We found no report of a test on a real one. This integration sends the same message format to both models. We do not know if a Turbo understands it. We think that it probably does not. We do not have a Turbo.
+
+You can try it. Setup tells you that the Turbo is not tested, and lets you continue. The saved Wi-Fi, light, stop reason, cook time and wear counter features are for the original Joule only.
+
+**Be careful:** stay next to the Turbo during a test. Put it in water. Be ready to stop it by hand, in case Home Assistant can't.
+
+Test in this order, and stop at the first step that fails:
+
+1. Setup: does it finish? If not, write down the "Setup stopped at" text.
+2. Readings: does the water temperature show, and does it change?
+3. Start at a low temperature, then stop from Home Assistant.
+4. Change the target temperature during a cook. Then try a cook with a timer.
+
+Then [open an issue](https://github.com/simonbp/ha-joule/issues) with the step that failed and your Turbo's firmware version. If setup finished, also add the diagnostics file: **Settings > Devices & services > Joule > ⋮ > Download diagnostics**. Our part of that file has no address, serial number, key, device name or Wi-Fi name. Home Assistant adds its own system details, so look through the file before you share it.
 
 ---
 

@@ -66,6 +66,7 @@ class PatchedJouleClient(JouleClient):
         self._login_timed_out = False
         self.joule_clock: int | None = None  # its own idea of the time
         self.joule_clock_at = 0.0  # when we heard that
+        self.readings_received = 0
 
     def _use_new_handle(self) -> None:
         """Give what follows its own stream number; close the old one later."""
@@ -128,6 +129,9 @@ class PatchedJouleClient(JouleClient):
     def _handle_notification(self, characteristic: Any, data: bytearray) -> None:
         """Note the alert, then handle it as usual."""
         self.record.note_alert()
+        if self._is_breville_profile and bytes(data[:1]) in (b"{", b"["):
+            # A Turbo can use a format that the library does not read.
+            self.record.note("message that looks like JSON")
         super()._handle_notification(characteristic, data)
 
     async def _read_chefsteps_stream(self) -> None:
@@ -146,7 +150,9 @@ class PatchedJouleClient(JouleClient):
         """Start asking questions. Only while the Joule is surely off."""
         if self.check_running:
             raise JouleConnectionError("Another check is still running")
-        if self.is_breville_profile or not self.has_live_data:
+        if self.is_breville_profile:
+            raise JouleConnectionError("This works only on the original Joule")
+        if not self.has_live_data:
             raise JouleConnectionError("No live readings from the Joule")
         if self.state.is_cooking and not questions.while_running:
             raise JouleConnectionError("The Joule is running; turn it off first")
@@ -226,7 +232,8 @@ class PatchedJouleClient(JouleClient):
         if not self.is_connected:
             return False
         if self.is_breville_profile:
-            return True
+            # How often a Turbo sends readings is not known.
+            return self._last_point is not None
         return (
             self._last_point is not None
             and time.monotonic() - self._last_point < FEED_STALE_AFTER
@@ -257,6 +264,7 @@ class PatchedJouleClient(JouleClient):
 
     def _handle_circulator_data_point(self, dp: Any) -> None:
         """Note the time of each reading."""
+        self.readings_received += 1
         self._last_point = time.monotonic()
         if dp.timestamp:
             self.joule_clock = dp.timestamp

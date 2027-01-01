@@ -115,3 +115,54 @@ async def test_options_flow_handler():
 
     assert result["type"] == "form"
     assert result["step_id"] == "settings"
+
+
+def _turbo_flow(name="Joule Turbo Kitchen"):
+    flow = JouleConfigFlow()
+    flow._name = name
+    flow._discovery_info = MagicMock(address="AA:BB:CC:DD:EE:FF")
+    flow._discovery_info.advertisement = MagicMock(
+        service_uuids=[], local_name=name, manufacturer_data={}
+    )
+    return flow
+
+
+def _client(**kw):
+    c = MagicMock(is_connected=False, is_breville_profile=True, connect=AsyncMock(), disconnect=AsyncMock())
+    c.identify = AsyncMock(side_effect=JouleTimeoutError("no answer"))
+    c.start_key_exchange = AsyncMock(side_effect=JouleTimeoutError("no answer"))
+    for k, v in kw.items():
+        setattr(c, k, v)
+    return c
+
+
+@pytest.mark.asyncio
+async def test_turbo_says_untested_then_reports_how_far_it_got():
+    flow = _turbo_flow()
+    result = await flow.async_step_pair()
+    assert result["step_id"] == "turbo" and result["description_placeholders"]["url"]
+    assert (await flow.async_step_turbo({}))["step_id"] == "pair"
+    with patch("custom_components.joule.config_flow.JouleClient", return_value=_client()):
+        again = await flow.async_step_pair({})  # a missed button press gets a second chance
+        assert again["step_id"] == "pair" and again["errors"] == {"base": "pairing_timeout"}
+        result = await flow.async_step_pair({})
+    assert result["type"] == "abort" and result["reason"] == "turbo_failed"
+    assert result["description_placeholders"]["stage"] == "pair, not identified (pairing_timeout)"
+
+
+@pytest.mark.asyncio
+async def test_turbo_that_shows_itself_only_after_connecting():
+    flow = _turbo_flow("Joule")
+    assert (await flow.async_step_pair())["step_id"] == "pair"
+    client = _client()
+    with patch("custom_components.joule.config_flow.JouleClient", return_value=client):
+        assert (await flow.async_step_pair({}))["step_id"] == "turbo"
+    client.start_key_exchange.assert_not_called(); client.disconnect.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_original_joule_never_sees_the_turbo_step():
+    flow = _turbo_flow("Kitchen")
+    with patch("custom_components.joule.config_flow.JouleClient", return_value=_client(is_breville_profile=False)):
+        for _ in range(3):
+            assert (await flow.async_step_pair({}))["step_id"] == "pair"

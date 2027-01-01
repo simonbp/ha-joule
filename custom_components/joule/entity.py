@@ -11,6 +11,15 @@ from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
 
 
+def is_turbo(coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry) -> bool:
+    """Return True for a Breville Joule Turbo, also before the first connection."""
+    return bool(
+        coordinator.client.is_breville_profile
+        or entry.data.get("model") == JouleModel.JOULE_TURBO
+        or "turbo" in str(entry.data.get("model", "")).lower()
+    )
+
+
 class JouleEntity(CoordinatorEntity[JouleDataUpdateCoordinator]):
     """Base class for Joule entities."""
 
@@ -22,11 +31,7 @@ class JouleEntity(CoordinatorEntity[JouleDataUpdateCoordinator]):
         """Initialize base entity."""
         super().__init__(coordinator)
         self.entry = entry
-        is_breville = (
-            coordinator.client.is_breville_profile
-            or entry.data.get("model") == JouleModel.JOULE_TURBO
-            or "turbo" in str(entry.data.get("model", "")).lower()
-        )
+        is_breville = is_turbo(coordinator, entry)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.data["address"])},
             name=entry.data.get("name", "Joule"),

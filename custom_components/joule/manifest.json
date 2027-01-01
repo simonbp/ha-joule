@@ -8,7 +8,7 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/simonbp/ha-joule/issues",
   "requirements": ["https://github.com/simonbp/joule-ble/archive/6c4265b93562475e128698ed3d51e54b25fe989b.zip#joule-ble==1.0.3.post1+simonbp"],
-  "version": "1.0.4+local20",
+  "version": "1.0.4+local21",
   "bluetooth": [
     {
       "service_uuid": "700b4321-9836-4383-a2b2-31a9098d1473"

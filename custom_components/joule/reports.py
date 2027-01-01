@@ -19,9 +19,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
 
 import homeassistant.util.dt as dt_util
+from bleak import BleakClient
 from joule_ble import (
     CookState,
     JouleClient,
@@ -29,11 +29,12 @@ from joule_ble import (
     JouleInterruptedError,
     JouleNotSupportedError,
     JouleState,
+    WifiStatus,
 )
 from joule_ble.proto import joule_pb2 as pb
 
 from .const import MAX_TEMP_NOT_TOLD_C
-from .last_restart import LastRestart
+from .last_restart import CLOCK_WRAP_MS, LastRestart
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +50,6 @@ HOUR = 3600.0
 CLOCK_MARGIN = 5.0  # seconds
 SAME_COOK = 30.0  # seconds between two readings of the same start time
 POWER_LOSS = "power_loss"
-CLOCK_WRAP = 2**32  # its clock counts milliseconds since power-up
 
 STOPPED_BY_HA = "home_assistant"
 NOT_RECORDED = "not_recorded"
@@ -100,22 +100,20 @@ def _same(old: datetime | None, new: datetime | None) -> datetime | None:
 class Reports:
     """What the Joule told, and when to ask again. None means: can't tell."""
 
-    def __init__(
-        self, client: JouleClient, on_change: Callable[[], None]
-    ) -> None:
+    def __init__(self, client: JouleClient, on_change: Callable[[], None]) -> None:
         """Initialize."""
         self._client = client
         self._on_change = on_change
         self.stop_reason: str | None = None
         self.stop_time: datetime | None = None
         self.cook: dict[str, datetime | None] = {}
-        self.wifi: dict[str, Any] | None = None
+        self.wifi: WifiStatus | None = None
         self.counters: dict[int, float] = {}
         self.counters_wanted: set[str] = set()
         self.max_temp_c: float | None = None  # it depends on the air pressure
         self.last_restart = LastRestart()
 
-        self._link: Any = None
+        self._link: BleakClient | None = None
         self._link_at = 0.0
         self._running: bool | None = None
         self._had_error = False
@@ -127,7 +125,7 @@ class Reports:
         self._stop_looks = 0
         self._last_event: tuple[int, ...] | None = None
         self.stop_is_current = False  # nothing has started since that stop
-        self._stopped_by_us = False
+        self._stopped_by_ha = False
         self.running_cook: RunningCook | None = None  # saved across restarts
         self._cook_start: datetime | None = None  # of the latest cook
         self._seen_running: datetime | None = None
@@ -156,9 +154,9 @@ class Reports:
 
     def note_stop_command(self) -> None:
         """Home Assistant stopped the Joule. The Joule doesn't record that."""
-        self._stopped_by_us = True
+        self._stopped_by_ha = True
 
-    def set_wifi(self, wifi: dict[str, Any] | None) -> None:
+    def set_wifi(self, wifi: WifiStatus | None) -> None:
         """Keep a fresh answer, or ask again if there is none."""
         self.wifi = wifi
         self._tries.pop("wifi", None)
@@ -177,56 +175,66 @@ class Reports:
         if client.is_breville_profile or not client.has_live_data:
             return
         now = time.monotonic()
-        if (clock := client.clock_age):
+        if clock := client.clock_age:
             self.last_restart.update(dt_util.utcnow(), clock[0])
-        running = state.is_cooking
         new_link = client._client is not self._link
         if new_link:
             self._link = client._client
             self._link_at = now
-            self._plan("cook" if running else "stop", now)
+            self._plan("cook" if state.is_cooking else "stop", now)
             self._plan("limit", now)
 
-        if running:
-            self._due.pop("stop", None)
-            self._stop_seen = False
-            self.stop_is_current = False
-            self._seen_running = dt_util.utcnow()
-            if not self._running:
-                self.cook = {}
-                self._cook_start = None
-                self._stopped_by_us = False
-                self._remaining = None
-            elif not new_link:
-                self._note_moments(state, now)
-            if not self._running or state.program_step != self._step:
-                self._plan("cook", now + COOK_DELAY)
-            self._last_running = now
+        if state.is_cooking:
+            self._note_running(state, now, new_link)
         else:
-            self._due.pop("cook", None)
-            if self._running:
-                # Until the new reason is known, don't show the old one.
-                self._stop_seen = True
-                self.stop_reason = None
-                seen_live = now - (self._last_running or 0.0) < 10.0
-                self.stop_time = self._at(0.0) if seen_live else None
-            if self._running or (state.has_error and not self._had_error):
-                self._stop_looks = 0
-                self._plan("stop", now + STOP_DELAY)
-        self._running = running
+            self._note_off(state, now)
+        self._running = state.is_cooking
         self._remaining = state.time_remaining_seconds
         self._step = state.program_step
         self._had_error = state.has_error
         self._keep_cook(state)
 
-        if now - self._link_at < SETTLE or client.requests_running:
-            return
+        if now - self._link_at >= SETTLE and not client.requests_running:
+            self._ask_next(now)
+
+    def _note_running(self, state: JouleState, now: float, new_link: bool) -> None:
+        """Note a reading of a Joule that runs."""
+        self._due.pop("stop", None)
+        self._stop_seen = False
+        self.stop_is_current = False
+        self._seen_running = dt_util.utcnow()
+        if not self._running:
+            self.cook = {}
+            self._cook_start = None
+            self._stopped_by_ha = False
+            self._remaining = None
+        elif not new_link:
+            self._note_moments(state, now)
+        if not self._running or state.program_step != self._step:
+            self._plan("cook", now + COOK_DELAY)
+        self._last_running = now
+
+    def _note_off(self, state: JouleState, now: float) -> None:
+        """Note a reading of a Joule that is off. Ask why, if it has just stopped."""
+        self._due.pop("cook", None)
+        if self._running:
+            # Until the new reason is known, don't show the old one.
+            self._stop_seen = True
+            self.stop_reason = None
+            seen_live = now - (self._last_running or 0.0) < 10.0
+            self.stop_time = self._at(0.0) if seen_live else None
+        if self._running or (state.has_error and not self._had_error):
+            self._stop_looks = 0
+            self._plan("stop", now + STOP_DELAY)
+
+    def _ask_next(self, now: float) -> None:
+        """Ask the first thing that is due, unless a question is still open."""
         if self._task and not self._task.done():
             return
         for name in ("stop", "cook", "limit", "wifi", "counters"):
             if self._due.get(name, now + 1) > now:
                 continue
-            if name != "limit" and running != (name == "cook"):
+            if name != "limit" and bool(self._running) != (name == "cook"):
                 continue
             if name == "counters" and not self.counters_wanted:
                 continue
@@ -346,8 +354,8 @@ class Reports:
         if not stamp or not (clock := self._client.clock_age):
             return None
         clock_ms, seconds_ago = clock
-        since = (clock_ms - stamp) % CLOCK_WRAP
-        if since > CLOCK_WRAP - CLOCK_MARGIN * 1000:
+        since = (clock_ms - stamp) % CLOCK_WRAP_MS
+        if since > CLOCK_WRAP_MS - CLOCK_MARGIN * 1000:
             since = 0  # a moment newer than the latest reading
         return since / 1000 + seconds_ago
 
@@ -391,7 +399,7 @@ class Reports:
             self._due["stop"] = time.monotonic() + STOP_SECOND_LOOK
             return
         self._stop_seen = False
-        self.stop_reason = STOPPED_BY_HA if self._stopped_by_us else NOT_RECORDED
+        self.stop_reason = STOPPED_BY_HA if self._stopped_by_ha else NOT_RECORDED
 
     async def _stop_moment(self, after_start: int) -> datetime | None:
         """Return when it stopped. The Joule counts that from the cook's start."""

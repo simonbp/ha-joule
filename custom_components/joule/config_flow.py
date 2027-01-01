@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from homeassistant import config_entries
@@ -17,10 +17,12 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from joule_ble import (
+    JouleAuthData,
     JouleAuthenticationError,
     JouleBluetoothDeviceData,
     JouleClient,
     JouleConnectionError,
+    JouleDeviceInfo,
     JouleModel,
     JouleTimeoutError,
 )
@@ -37,6 +39,9 @@ from .const import (
     UUID_BREVILLE_SERVICE,
     UUID_CHEFSTEP_STREAM_SERVICE,
 )
+
+if TYPE_CHECKING:
+    from .coordinator import JouleDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +61,7 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._name: str = DEFAULT_NAME
         self._turbo_accepted = False
         self._failures = 0
+        self._stage = "connect"  # how far pairing got
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
@@ -162,82 +168,20 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 description_placeholders={"name": self._name},
             )
 
-        ble_device = self._discovery_info.device
-        parser = JouleBluetoothDeviceData()
-        disc_device_info = parser.update(ble_device, self._discovery_info.advertisement)
-        recipient_addr = (
-            disc_device_info.recipient_address
-            if disc_device_info and disc_device_info.recipient_address
-            else None
-        )
-        client = JouleClient(ble_device, recipient_address=recipient_addr)
-        stage = "connect"
-
+        client = self._create_client()
         try:
             # Connect without auto-starting cook feed so pairing is not blocked
+            self._stage = "connect"
             await client.connect(timeout=15.0, auto_start_feed=False)
 
             if client.is_breville_profile is True and not self._turbo_accepted:
                 await client.disconnect()
                 return await self.async_step_turbo()
 
-            # Identify circulator to read device info
-            stage = "identify"
-            dev_info = None
-            try:
-                dev_info = await client.identify()
-            except (JouleTimeoutError, TimeoutError) as ident_err:
-                _LOGGER.debug(
-                    "Initial identify query timed out (%s); attempting key exchange / pairing first...",
-                    ident_err,
-                )
-
-            # Perform pairing / key exchange: prompts user with flashing LED to press top button
-            identified = dev_info is not None
-            stage = "pair, identified" if identified else "pair, not identified"
-            auth_data = await client.start_key_exchange(timeout=30.0)
-
-            # If initial identify query was gated behind pairing, re-try identify now
-            if dev_info is None or not dev_info.serial_number:
-                try:
-                    dev_info = await client.identify()
-                except Exception as ident_err2:  # noqa: BLE001
-                    _LOGGER.warning(
-                        "Post-auth identify query skipped or timed out: %s", ident_err2
-                    )
-                    dev_info = client.device_info
-
-            title = dev_info.name or self._name
+            dev_info, auth_data = await self._async_exchange_key(client)
             await client.disconnect()
-
-            entry_data: dict[str, Any] = {
-                CONF_ADDRESS: self._discovery_info.address,
-                "name": title,
-                "model": dev_info.model,
-                "serial_number": dev_info.serial_number,
-                "hardware_version": dev_info.hardware_version,
-                "firmware_version": dev_info.firmware_version,
-            }
-            if dev_info.recipient_address:
-                try:
-                    entry_data["recipient_address"] = dev_info.recipient_address.decode(
-                        "utf-8"
-                    )
-                except UnicodeDecodeError:
-                    entry_data["recipient_address"] = dev_info.recipient_address.hex()
-
-            if auth_data and auth_data.secret_key:
-                secret_hex = (
-                    auth_data.secret_key.hex()
-                    if isinstance(auth_data.secret_key, bytes)
-                    else str(auth_data.secret_key)
-                )
-                entry_data["auth_key"] = secret_hex
-
-            return self.async_create_entry(
-                title=title,
-                data=entry_data,
-            )
+            entry_data = self._entry_data(dev_info, auth_data)
+            return self.async_create_entry(title=entry_data["name"], data=entry_data)
         except JouleTimeoutError:
             errors["base"] = "pairing_timeout"
         except (JouleConnectionError, TimeoutError):
@@ -255,12 +199,12 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if self._turbo_accepted and self._failures > 1:
             # Say how far it got, so that it can be reported.
             _LOGGER.warning(
-                "Joule Turbo setup stopped at: %s (%s)", stage, errors["base"]
+                "Joule Turbo setup stopped at: %s (%s)", self._stage, errors["base"]
             )
             return self.async_abort(
                 reason="turbo_failed",
                 description_placeholders={
-                    "stage": f"{stage} ({errors['base']})",
+                    "stage": f"{self._stage} ({errors['base']})",
                     "url": TURBO_URL,
                 },
             )
@@ -271,8 +215,78 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    def _create_client(self) -> JouleClient:
+        """Create a client for the discovered Joule."""
+        assert self._discovery_info is not None
+        ble_device = self._discovery_info.device
+        info = JouleBluetoothDeviceData().update(
+            ble_device, self._discovery_info.advertisement
+        )
+        return JouleClient(
+            ble_device,
+            recipient_address=(info.recipient_address or None) if info else None,
+        )
+
+    async def _async_exchange_key(
+        self, client: JouleClient
+    ) -> tuple[JouleDeviceInfo, JouleAuthData]:
+        """Pair with the top button. Return the device information and the key."""
+        # Identify circulator to read device info
+        self._stage = "identify"
+        dev_info = None
+        try:
+            dev_info = await client.identify()
+        except (JouleTimeoutError, TimeoutError) as err:
+            _LOGGER.debug(
+                "Initial identify query timed out (%s); attempting key exchange / pairing first...",
+                err,
+            )
+
+        # Perform pairing / key exchange: prompts user with flashing LED to press top button
+        self._stage = "pair, identified" if dev_info else "pair, not identified"
+        auth_data = await client.start_key_exchange(timeout=30.0)
+
+        # If initial identify query was gated behind pairing, re-try identify now
+        if dev_info is None or not dev_info.serial_number:
+            try:
+                dev_info = await client.identify()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Post-auth identify query skipped or timed out: %s", err
+                )
+                dev_info = client.device_info
+        return dev_info, auth_data
+
+    def _entry_data(
+        self, dev_info: JouleDeviceInfo, auth_data: JouleAuthData | None
+    ) -> dict[str, Any]:
+        """Return what Home Assistant saves about the Joule."""
+        assert self._discovery_info is not None
+        entry_data: dict[str, Any] = {
+            CONF_ADDRESS: self._discovery_info.address,
+            "name": dev_info.name or self._name,
+            "model": dev_info.model,
+            "serial_number": dev_info.serial_number,
+            "hardware_version": dev_info.hardware_version,
+            "firmware_version": dev_info.firmware_version,
+        }
+        if dev_info.recipient_address:
+            try:
+                entry_data["recipient_address"] = dev_info.recipient_address.decode(
+                    "utf-8"
+                )
+            except UnicodeDecodeError:
+                entry_data["recipient_address"] = dev_info.recipient_address.hex()
+        if auth_data and auth_data.secret_key:
+            entry_data["auth_key"] = (
+                auth_data.secret_key.hex()
+                if isinstance(auth_data.secret_key, bytes)
+                else str(auth_data.secret_key)
+            )
+        return entry_data
+
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
-        """The Joule refuses the saved key, for example after a factory reset."""
+        """Ask to pair again, because the Joule refuses the saved key."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -338,7 +352,7 @@ class JouleOptionsFlowHandler(config_entries.OptionsFlow):
         return self.async_show_menu(step_id="init", menu_options=["settings", "wifi"])
 
     @property
-    def _coordinator(self) -> Any:
+    def _coordinator(self) -> JouleDataUpdateCoordinator | None:
         """Return the running Joule, or None."""
         return self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id)
 
@@ -349,6 +363,8 @@ class JouleOptionsFlowHandler(config_entries.OptionsFlow):
         coordinator = self._coordinator
         errors: dict[str, str] = {}
         try:
+            if coordinator is None:
+                raise HomeAssistantError("The Joule is not loaded. Reload it first")
             if user_input is not None:
                 if chosen := set(user_input[CONF_NETWORKS]):
                     await coordinator.async_saved_wifi(forget=chosen)

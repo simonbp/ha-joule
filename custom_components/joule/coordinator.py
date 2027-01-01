@@ -13,7 +13,7 @@ from homeassistant.components import bluetooth, persistent_notification
 from homeassistant.components.bluetooth import BluetoothChange
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, EVENT_CALL_SERVICE
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
@@ -26,6 +26,7 @@ from joule_ble import (
     JouleClient,
     JouleConnectionError,
     JouleState,
+    WifiStatus,
 )
 
 from .const import (
@@ -300,7 +301,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             )
 
         @callback
-        def _async_handle_service_call(event: Any) -> None:
+        def _async_handle_service_call(event: Event) -> None:
             data = getattr(event, "data", {})
             if data.get("domain") != "persistent_notification":
                 return
@@ -376,8 +377,10 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
         # If not connected and we have never received data or were disconnected unexpectedly,
         # connect now to begin streaming telemetry
-        if not self.client.is_connected and not self._connect_lock.locked() and (
-            self.data is None or not self._was_idle_disconnected
+        if (
+            not self.client.is_connected
+            and not self._connect_lock.locked()
+            and (self.data is None or not self._was_idle_disconnected)
         ):
             _LOGGER.debug(
                 "Joule (%s) advertisement detected; connecting in background",
@@ -753,7 +756,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             else:
                 await self.client.cancel_light()
 
-    async def async_saved_wifi(self, forget: bool | set[str]) -> dict[str, Any]:
+    async def async_saved_wifi(self, forget: bool | set[str]) -> WifiStatus:
         """Return the Wi-Fi networks saved in the Joule; forget all or some first."""
         try:
             with joule_errors("Joule Wi-Fi"):

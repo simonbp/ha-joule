@@ -42,6 +42,7 @@ FAULT_TEXT = {
     ),
 }
 
+
 def format_duration(time_off: timedelta) -> str:
     """Return a duration in hours and minutes."""
     hours, minutes = divmod(max(round(time_off.total_seconds() / 60), 1), 60)

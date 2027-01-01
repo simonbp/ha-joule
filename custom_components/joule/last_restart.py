@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-CLOCK_WRAP = timedelta(milliseconds=2**32)
+CLOCK_WRAP_MS = 2**32
+CLOCK_WRAP = timedelta(milliseconds=CLOCK_WRAP_MS)
 MARGIN = timedelta(seconds=60)  # slow readings, and clocks that differ a little
 
 

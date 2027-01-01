@@ -108,6 +108,7 @@ def _setup_stubs() -> None:
     ha_core.ServiceResponse = dict
     ha_core.SupportsResponse = Enum("SupportsResponse", "NONE OPTIONAL ONLY")
     ha_core.CALLBACK_TYPE = Any
+    ha_core.Event = MagicMock
     ha_core.callback = lambda f: f
     sys.modules["homeassistant.core"] = ha_core
 

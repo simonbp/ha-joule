@@ -214,7 +214,11 @@ class JouleSensor(JouleEntity, SensorEntity):
                 return CookState.WAITING_FOR_REMOVE_FOOD.value
             # A status that is not in the list would break this sensor.
             step = state.program_step.value
-            return step if step in self.entity_description.options else CookState.UNKNOWN.value
+            return (
+                step
+                if step in self.entity_description.options
+                else CookState.UNKNOWN.value
+            )
         if key == "time_remaining":
             return state.time_remaining_seconds
         if key == "heater_temp":

@@ -9,7 +9,7 @@ description = "Home Assistant integration for ChefSteps and Breville Joule sous 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "joule-ble>=1.0.3",
+    "joule-ble==1.0.3",
 ]
 
 [tool.hatch.build.targets.wheel]

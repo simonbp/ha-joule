@@ -253,6 +253,9 @@ def _setup_stubs() -> None:
         def __init__(self, coordinator):
             self.coordinator = coordinator
 
+        def _handle_coordinator_update(self):
+            self.async_write_ha_state()
+
     class UpdateFailed(Exception):
         pass
 

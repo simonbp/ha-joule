@@ -273,14 +273,22 @@ async def test_real_cook_of_2027_01_01(env, mem, monkeypatch):
     await co.async_unload()
 
 
-async def test_new_target_after_a_button_stop(env, mem):
-    """The target of the stopped cook must not replace a target set after it."""
+@pytest.mark.parametrize("how", ["button", "home_assistant"])
+async def test_target_after_a_cook(env, mem, how):
+    """The last cook sets the default, and a target set after it wins."""
     co, j = await start(env); await settled(co)
     dial = JouleClimate(co, MagicMock(data={"address": "a"})); dial.async_write_ha_state = MagicMock()
+    co.listeners.append(dial._handle_coordinator_update)
     await dial.async_set_temperature(temperature=46.1)
-    await co.async_start_cook(target_temp_c=35.0); await cook_then(co, j, mem, lambda: (pb.STOP_PROGRAM, pb.BUTTON_PRESSED, mem["now"]()))
-    assert dial.target_temperature == 46.1
-    await dial.async_set_temperature(temperature=50.0); assert dial.target_temperature == 50.0
+    await co.async_start_cook(target_temp_c=35.0)
+    if how == "button":
+        await cook_then(co, j, mem, lambda: (pb.STOP_PROGRAM, pb.BUTTON_PRESSED, mem["now"]()))
+    else:
+        j.step = pb.PRE_HEAT; await until(lambda: co.is_cooking and dial.target_temperature == 35.0)
+        await co.async_stop_cook(); j.step = pb.UNKNOWN; await until(lambda: not co.is_cooking)
+    assert dial.target_temperature == 35.0
+    await dial.async_set_temperature(temperature=50.0); await asyncio.sleep(0.1)
+    assert dial.target_temperature == 50.0
     assert dial.extra_restore_state_data.as_dict() == {"target_temp_c": 50.0}
     co.async_start_cook = AsyncMock(); await dial.async_turn_on()
     assert co.async_start_cook.await_args.kwargs["target_temp_c"] == 50.0

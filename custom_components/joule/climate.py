@@ -13,7 +13,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
@@ -92,6 +92,14 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
         if self.coordinator.data and self.coordinator.is_cooking:
             return self.coordinator.data.target_temp_c
         return None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Keep the target of each cook as the default for the next one."""
+        if (running := self._running_target) is not None:
+            self._attr_target_temperature = running
+            self._target_known = True
+        super()._handle_coordinator_update()
 
     @property
     def extra_restore_state_data(self) -> JouleTargetData:

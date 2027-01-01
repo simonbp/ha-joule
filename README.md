@@ -8,6 +8,7 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 - **Stop reason:** Sensors show why and when the last cook stopped. Error notices give the cause when the Joule reports it.
 - **Cook times:** After a drop, it reads the cook times from the Joule again.
 - **Stop with the button:** Hold the top button for about 2 seconds. A short press does not stop the Joule that we tested. Home Assistant shows a normal stop, not an error.
+- **Target temperature:** The temperature of the last cook is the default for the next one. You can change it at any time.
 - **Saved Wi-Fi:** A sensor shows how many networks the Joule has saved. `joule.forget_wifi` can erase them. Then you can control the Joule only over Bluetooth. You cannot undo this. To use Wi-Fi again, set it up in the Breville app.
 - **Light:** `joule.display_light` shows a color for the time you choose (10 seconds by default). A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Then the Joule shows its own light again.
 - **Wear counters:** There are nine diagnostic sensors. They are off by default.

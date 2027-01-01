@@ -63,8 +63,8 @@ async def test_climate_entity(test_setup):
 
     # Status when cooking
     assert climate.hvac_mode == "heat"
-    assert climate.current_temperature == 55.0
-    assert climate.target_temperature == 55.0
+    assert climate.native_current_temperature == 55.0
+    assert climate.native_target_temperature == 55.0
 
     # Set temperature
     await climate.async_set_temperature(temperature=58.5)
@@ -82,7 +82,7 @@ async def test_climate_entity(test_setup):
     # Setting temperature when idle adjusts target_temperature without starting cook
     mock_client.start_cook.reset_mock()
     await climate.async_set_temperature(temperature=52.0)
-    assert climate.target_temperature == 52.0
+    assert climate.native_target_temperature == 52.0
     mock_client.start_cook.assert_not_called()
 
     # Turn on starts cooking with dialed setpoint

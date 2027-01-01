@@ -40,7 +40,7 @@ class JouleClimate(JouleEntity, ClimateEntity):
     """Representation of the Joule Sous Vide immersion circulator as a Climate entity."""
 
     _attr_translation_key = "circulator"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = MIN_TEMP_C
     _attr_max_temp = MAX_TEMP_C
     _attr_target_temperature_step = 0.1
@@ -57,7 +57,7 @@ class JouleClimate(JouleEntity, ClimateEntity):
         super().__init__(coordinator, entry)
         self._attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
         self._attr_unique_id = f"{entry.data['address']}_climate"
-        self._attr_target_temperature: float = DEFAULT_TARGET_TEMP_C
+        self._attr_native_target_temperature: float = DEFAULT_TARGET_TEMP_C
 
     @property
     def hvac_mode(self) -> HVACMode:
@@ -76,18 +76,18 @@ class JouleClimate(JouleEntity, ClimateEntity):
         return HVACAction.IDLE
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current bath water temperature."""
         if self.coordinator.data:
             return self.coordinator.data.bath_temp_c
         return None
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target setpoint temperature."""
         if self.coordinator.data and self.coordinator.data.target_temp_c is not None:
             return self.coordinator.data.target_temp_c
-        return self._attr_target_temperature
+        return self._attr_native_target_temperature
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
@@ -96,11 +96,11 @@ class JouleClimate(JouleEntity, ClimateEntity):
             return
 
         target_temp = float(temp)
-        self._attr_target_temperature = target_temp
+        self._attr_native_target_temperature = target_temp
         hvac_mode = kwargs.get(ATTR_HVAC_MODE)
 
         if self.coordinator.is_cooking:
-            if self.target_temperature != target_temp:
+            if self.native_target_temperature != target_temp:
                 await self.coordinator.async_set_temperature(target_temp)
         elif hvac_mode == HVACMode.HEAT:
             await self.coordinator.async_start_cook(
@@ -117,7 +117,7 @@ class JouleClimate(JouleEntity, ClimateEntity):
             target = (
                 self.coordinator.data.target_temp_c
                 if self.coordinator.data and self.coordinator.data.target_temp_c
-                else self._attr_target_temperature
+                else self._attr_native_target_temperature
             )
             await self.coordinator.async_start_cook(
                 target_temp_c=target,

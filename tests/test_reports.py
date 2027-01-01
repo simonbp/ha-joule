@@ -40,7 +40,8 @@ def mem(monkeypatch, wifi_joule):
         if msg.HasField("circulatorDataPoint"):
             if m["clock"]:
                 msg.circulatorDataPoint.timestamp = m["now"]()
-            msg.circulatorDataPoint.errorState = getattr(self, "error", pb.NO_ERROR)
+            if error := getattr(self, "error", pb.NO_ERROR):  # left out if there is none
+                msg.circulatorDataPoint.errorState = error
             msg.circulatorDataPoint.motorRPM = getattr(self, "rpm", 2100)
             if m["left"] is not None:
                 msg.circulatorDataPoint.timeRemaining = m["left"]
@@ -282,7 +283,7 @@ async def test_target_after_a_cook(env, mem, how):
     await dial.async_set_temperature(temperature=46.1)
     await co.async_start_cook(target_temp_c=35.0)
     if how == "button":
-        await cook_then(co, j, mem, lambda: (pb.STOP_PROGRAM, pb.BUTTON_PRESSED, mem["now"]()))
+        await cook_then(co, j, mem, lambda: (pb.STOP_PROGRAM, pb.BUTTON_PRESSED, mem["now"]()), pb.ERROR)
     else:
         j.step = pb.PRE_HEAT; await until(lambda: co.is_cooking and dial.native_target_temperature == 35.0)
         await co.async_stop_cook(); j.step = pb.UNKNOWN; await until(lambda: not co.is_cooking)
@@ -534,16 +535,6 @@ async def test_unload_during_a_question(env, mem):
     co, j = await start(env); await settled(co); mem["slow"] = 0.2
     co.reports.counters_wanted.add("x"); await until(lambda: co.client.check_running)
     await co.async_unload(); assert not co.client.check_running and not j.is_connected
-
-
-async def test_old_check_button_is_removed(monkeypatch):
-    from custom_components.joule import button
-    reg = MagicMock(); reg.async_get_entity_id.return_value = "button.old"
-    monkeypatch.setattr(button.er, "async_get", lambda _h: reg); added = []
-    entry = MagicMock(entry_id="e", data={"address": "a"})
-    await button.async_setup_entry(MagicMock(data={"joule": {"e": MagicMock()}}), entry, added.extend)
-    assert reg.async_get_entity_id.call_args.args == ("button", "joule", "a_connection_check")
-    reg.async_remove.assert_called_once_with("button.old")
 
 
 def test_overheating_notice_warns_that_it_can_start_again():

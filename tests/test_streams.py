@@ -43,7 +43,6 @@ class StrictJoule(FakeJoule):
                 m = pb.StreamMessage(); m.handle = self.dev.feed_handle
                 d = m.circulatorDataPoint
                 d.feedId, d.sequenceNumber, d.bathTemp = self.dev.feed_handle % 1000 + 1, self.seq, 46.0
-                d.programStep = pb.UNKNOWN
                 self.push(m)
             if not self.logged_in and time.monotonic() - self.born > LOGIN_LIMIT:
                 await self.disconnect()

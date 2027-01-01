@@ -21,6 +21,7 @@ from collections import deque
 from typing import Any
 
 from joule_ble import (
+    CookState,
     JouleAuthenticationError,
     JouleClient,
     JouleCommandError,
@@ -44,6 +45,7 @@ FEED_DROP_AFTER = 25.0
 FEED_STALE_AFTER = 30.0
 FEED_CHECK_INTERVAL = 2.0
 FEED_WAIT_FOR_POINT = 5.0
+DROP_TIMEOUT = 10.0
 
 RESULT_NOT_FOUND = 5
 LATE_READING = 5.0  # seconds after a start in which "off" may be old news
@@ -72,7 +74,7 @@ class PatchedJouleClient(JouleClient):
         self.login_refusals = 0  # in a row
         self.timer_in_joule = False  # the Joule has the cook time of this cook
         self._offer_cook_time = False
-        self._started_at = 0.0
+        self._started_at = float("-inf")
 
     def _use_new_handle(self) -> None:
         """Give what follows its own stream number; close the old one later."""
@@ -344,16 +346,47 @@ class PatchedJouleClient(JouleClient):
             if dp.programStep == joule_pb2.WAIT_FOR_FOOD:
                 # It waits only if it has the cook time, whoever started it.
                 self.timer_in_joule = True
-            elif (
-                not self._is_breville_profile
-                and dp.programStep == joule_pb2.UNKNOWN
-                and self._last_point - self._started_at > LATE_READING
-            ):
-                # Off. Don't use the old cook time for a cook that we don't start.
-                self._pending_cook_time_seconds = 0
-                self._state.cook_time_seconds = None
-                self.timer_in_joule = False
-        super()._handle_circulator_data_point(dp)
+        if not self._is_breville_profile:
+            self._fill_in(dp)
+        # The library takes any reading with time left as "the new target is
+        # accepted". While the timer already runs, that says nothing.
+        waiting = None
+        if not self._is_breville_profile and self._state.time_remaining_seconds:
+            waiting = self._response_futures.pop("updateProgramReply", None)
+        try:
+            super()._handle_circulator_data_point(dp)
+        finally:
+            if waiting is not None:
+                self._response_futures["updateProgramReply"] = waiting
+
+    def _fill_in(self, dp: Any) -> None:
+        """Add what the original Joule leaves out because it is zero.
+
+        It names its step only while it runs or after it stopped with an error,
+        and it never says "no error". The library keeps the last value then, so
+        a Joule that stopped by itself would still seem to run.
+        """
+        if not dp.HasField("errorState"):
+            dp.errorState = joule_pb2.NO_ERROR
+        if not dp.HasField("motorFaultFlag"):
+            dp.motorFaultFlag = 0
+        if dp.programStep != joule_pb2.UNKNOWN:
+            if dp.programStep == joule_pb2.ERROR and not dp.timeRemaining:
+                self._state.time_remaining_seconds = None
+            return
+        dp.ClearField("programStep")
+        if time.monotonic() - self._started_at <= LATE_READING:
+            return  # may be from before the start
+        # Off. Forget the old cook, so that nothing of it is used for a cook
+        # that we don't start.
+        self._pending_cook_time_seconds = 0
+        self._timer_started = False
+        self.timer_in_joule = False
+        self._state.program_step = CookState.IDLE
+        self._state.target_temp_c = None
+        self._state.cook_time_seconds = None
+        self._state.time_remaining_seconds = None
+        dp.ClearField("timeRemaining")
 
     def _handle_disconnect(self, client: Any) -> None:
         """Stop watching when the link drops."""
@@ -371,7 +404,12 @@ class PatchedJouleClient(JouleClient):
         self.record.stop()
         await self.stop_check("disconnecting")
         self._stop_watchdog()
+        timer = self._pending_cook_time_seconds, self._timer_started
         await super().disconnect()
+        if self._state.is_cooking:
+            # Only the link ends, for example when a login fails. The cook goes
+            # on, and the Joule may not have the cook time.
+            self._pending_cook_time_seconds, self._timer_started = timer
 
     def _start_watchdog(self) -> None:
         self._stop_watchdog()
@@ -398,9 +436,12 @@ class PatchedJouleClient(JouleClient):
                 client = self._client
                 if client:
                     try:
-                        await client.disconnect()
+                        async with asyncio.timeout(DROP_TIMEOUT):
+                            await client.disconnect()
                     except Exception as err:  # noqa: BLE001
-                        _LOGGER.debug("Dropping the connection failed: %s", err)
+                        # Still connected, without readings: try again.
+                        _LOGGER.warning("Dropping the connection failed: %s", err)
+                        continue
                 return
             if age >= FEED_RESTART_AFTER and not self._feed_restarted:
                 _LOGGER.warning("No Joule readings for %.0f s; asking again", age)
@@ -443,6 +484,12 @@ class PatchedJouleClient(JouleClient):
     async def stop_cook(self) -> None:
         """Stop, and retry once if the feed had ended."""
         await self.stop_check("a stop was requested")
+        # Pairing waits up to 30 s for the top button, and a stop can't wait.
+        pairing = self._response_futures.pop("startKeyExchangeReply", None)
+        if pairing is not None and not pairing.done():
+            pairing.set_exception(
+                JouleInterrupted("Pairing ended because the Joule was stopped")
+            )
         await self._retry_if_feed_ended(super().stop_cook)
 
     async def start_cook(self, *args: Any, **kwargs: Any) -> None:

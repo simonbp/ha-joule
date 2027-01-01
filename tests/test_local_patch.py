@@ -63,7 +63,9 @@ class FakeJoule:
                 m = pb.StreamMessage()
                 d = m.circulatorDataPoint
                 d.feedId, d.sequenceNumber = self.feed_id, self.seq
-                d.bathTemp, d.programStep, d.motorRPM = 46.0, self.step, 2100
+                d.bathTemp, d.motorRPM = 46.0, 2100
+                if self.step:  # the real Joule leaves out what is zero
+                    d.programStep = self.step
                 self.push(m)
 
     async def write_gatt_char(self, _c, payload, response=True):

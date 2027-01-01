@@ -269,6 +269,7 @@ def _setup_stubs() -> None:
     # homeassistant.helpers.event
     ha_event = ModuleType("homeassistant.helpers.event")
     ha_event.async_call_later = MagicMock(return_value=lambda: None)
+    ha_event.async_track_time_interval = MagicMock(return_value=lambda: None)
     sys.modules["homeassistant.helpers.event"] = ha_event
 
     # homeassistant.helpers.entity

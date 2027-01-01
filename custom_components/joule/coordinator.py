@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from bleak.backends.device import BLEDevice
@@ -15,7 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, EVENT_CALL_SERVICE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from joule_ble import (
     CookState,
@@ -60,6 +60,7 @@ FAULT_TEXT = {
 CAUSE_WAIT = 10.0  # seconds; then warn without a cause
 RESTART_WAIT = 60.0  # seconds for the Joule to come back after a restart
 RESTART_PAUSE = 2.0
+RETRY_INTERVAL = timedelta(seconds=30)
 REFUSALS_BEFORE_PAIRING = 2  # one could be a mistake
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,6 +108,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self._unsubscribe_bluetooth: CALLBACK_TYPE | None = None
         self._unsubscribe_unavailable: CALLBACK_TYPE | None = None
         self._unsubscribe_service_call: CALLBACK_TYPE | None = None
+        self._unsubscribe_retry: CALLBACK_TYPE | None = None
         self._notification_id: str = f"joule_error_{self.address.replace(':', '_')}"
         self._notification_active: bool = False
         self._notification_text: str | None = None
@@ -245,6 +247,10 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             EVENT_CALL_SERVICE, _async_handle_service_call
         )
 
+        self._unsubscribe_retry = async_track_time_interval(
+            self.hass, self._async_retry, RETRY_INTERVAL
+        )
+
         # Establish initial connection in background to stream telemetry immediately
         async def _initial_connect() -> None:
             try:
@@ -257,6 +263,27 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 )
 
         self.hass.async_create_task(_initial_connect())
+
+    async def _async_retry(self, _now: datetime) -> None:
+        """Connect again if the link is lost and the Joule is in range.
+
+        Home Assistant does not report a signal that is the same as the last
+        one, so waiting for the next signal can take minutes.
+        """
+        if (
+            self._unloaded
+            or self.client.is_connected
+            or self._connect_lock.locked()
+            or self._was_idle_disconnected
+            or not bluetooth.async_address_present(
+                self.hass, self.address, connectable=True
+            )
+        ):
+            return
+        try:
+            await self.async_ensure_connected()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("The Joule did not connect; trying again later: %s", err)
 
     @callback
     def _async_handle_bluetooth_event(
@@ -724,6 +751,9 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         if self._unsubscribe_client_callbacks:
             self._unsubscribe_client_callbacks()
             self._unsubscribe_client_callbacks = None
+        if self._unsubscribe_retry:
+            self._unsubscribe_retry()
+            self._unsubscribe_retry = None
         if self._unsubscribe_bluetooth:
             self._unsubscribe_bluetooth()
             self._unsubscribe_bluetooth = None

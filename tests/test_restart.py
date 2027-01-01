@@ -154,3 +154,25 @@ async def test_joule_that_does_not_come_back(env, mem, power, monkeypatch):
     with pytest.raises(HomeAssistantError, match="Unplug it"):
         await co.async_restart()
     await co.async_unload()
+
+
+@pytest.mark.parametrize("why", ["lost", "connected", "resting", "out of range", "unloaded", "busy"])
+async def test_connects_again_without_a_new_signal(env, mem, why, monkeypatch):
+    co, j = await start(env); links = len(env)
+    if why != "connected":
+        await co.client._client.disconnect()
+    co._was_idle_disconnected = why == "resting"; co._unloaded = why == "unloaded"
+    monkeypatch.setattr(coo.bluetooth, "async_address_present", MagicMock(return_value=why != "out of range"))
+    if why == "busy":
+        async with co._connect_lock:
+            await co._async_retry(None)
+    else:
+        await co._async_retry(None)
+    assert len(env) == links + (why == "lost")
+    await co.async_unload()
+
+
+async def test_failed_retry_is_quiet(env, mem):
+    co, j = await start(env); await co.client._client.disconnect()
+    co.async_ensure_connected = AsyncMock(side_effect=RuntimeError("no slot")); await co._async_retry(None)
+    co.async_ensure_connected.assert_awaited_once(); await co.async_unload()

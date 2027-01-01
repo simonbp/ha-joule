@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .const import (
     DEFAULT_TARGET_TEMP_C,
@@ -36,7 +37,19 @@ async def async_setup_entry(
     async_add_entities([JouleClimate(coordinator, entry)])
 
 
-class JouleClimate(JouleEntity, ClimateEntity):
+class JouleTargetData(ExtraStoredData):
+    """The target temperature, kept across restarts and reloads."""
+
+    def __init__(self, target_temp_c: float | None) -> None:
+        """Initialize the stored data."""
+        self.target_temp_c = target_temp_c
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the stored data."""
+        return {"target_temp_c": self.target_temp_c}
+
+
+class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
     """Representation of the Joule Sous Vide immersion circulator as a Climate entity."""
 
     _attr_translation_key = "circulator"
@@ -58,6 +71,27 @@ class JouleClimate(JouleEntity, ClimateEntity):
         self._attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
         self._attr_unique_id = f"{entry.data['address']}_climate"
         self._attr_target_temperature: float = DEFAULT_TARGET_TEMP_C
+        self._target_known = False
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last target. The Joule does not report its own."""
+        await super().async_added_to_hass()
+        if (extra := await self.async_get_last_extra_data()) is None:
+            return
+        target = extra.as_dict().get("target_temp_c")
+        if target is not None and MIN_TEMP_C <= target <= MAX_TEMP_C:
+            self._attr_target_temperature = target
+            self._target_known = True
+
+    @property
+    def extra_restore_state_data(self) -> JouleTargetData:
+        """Save the target if it is known."""
+        data = self.coordinator.data
+        if data and data.target_temp_c is not None:
+            return JouleTargetData(data.target_temp_c)
+        return JouleTargetData(
+            self._attr_target_temperature if self._target_known else None
+        )
 
     @property
     def hvac_mode(self) -> HVACMode:
@@ -87,6 +121,9 @@ class JouleClimate(JouleEntity, ClimateEntity):
         """Return the target setpoint temperature."""
         if self.coordinator.data and self.coordinator.data.target_temp_c is not None:
             return self.coordinator.data.target_temp_c
+        if self.coordinator.is_cooking and not self._target_known:
+            # Running, but the target was never seen: show nothing, not 56°C.
+            return None
         return self._attr_target_temperature
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -97,6 +134,7 @@ class JouleClimate(JouleEntity, ClimateEntity):
 
         target_temp = float(temp)
         self._attr_target_temperature = target_temp
+        self._target_known = True
         hvac_mode = kwargs.get(ATTR_HVAC_MODE)
 
         if self.coordinator.is_cooking:

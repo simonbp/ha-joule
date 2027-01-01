@@ -9,7 +9,7 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
-from joule_ble import JouleAuthData, JouleClient, JouleModel
+from joule_ble import JouleAuthData, JouleModel
 
 from .const import (
     CONF_AUTH_SECRET,
@@ -25,6 +25,7 @@ from .const import (
     PLATFORMS,
 )
 from .coordinator import JouleDataUpdateCoordinator
+from .patched_client import PatchedJouleClient
 from .services import async_setup_services, async_unload_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         elif isinstance(recipient_raw, (bytes, bytearray)):
             recipient_address = bytes(recipient_raw)
 
-    client = JouleClient(
+    client = PatchedJouleClient(
         ble_device,
         auth_data=auth_data,
         model=model,

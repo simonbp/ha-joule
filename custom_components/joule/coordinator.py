@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Any
@@ -59,6 +60,8 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self.client = client
         self._ble_device = ble_device
         self.address = entry.data[CONF_ADDRESS]
+        self._connect_lock = asyncio.Lock()
+        self._unloaded = False
 
         self.target_cook_time_minutes: int = int(
             entry.options.get(CONF_TARGET_COOK_TIME, DEFAULT_COOK_TIME_MINUTES)
@@ -90,7 +93,8 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     def available(self) -> bool:
         """Return True if the Joule device is currently available."""
         if self.client.is_connected:
-            return True
+            # Connected without recent readings means we can't tell its state.
+            return self.client.has_live_data
         return bool(
             self._was_idle_disconnected
             and bluetooth.async_address_present(
@@ -181,7 +185,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
         # If not connected and we have never received data or were disconnected unexpectedly,
         # connect now to begin streaming telemetry
-        if not self.client.is_connected and (
+        if not self.client.is_connected and not self._connect_lock.locked() and (
             self.data is None or not self._was_idle_disconnected
         ):
             _LOGGER.debug(
@@ -332,6 +336,13 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     async def async_ensure_connected(self) -> None:
         """Ensure active connection to the Joule exists before issuing commands."""
+        # One connection at a time. Advertisements arrive while a connection is
+        # being made; without this lock each one opened another connection.
+        async with self._connect_lock:
+            await self._async_connect_if_needed()
+
+    async def _async_connect_if_needed(self) -> None:
+        """Connect if there is no connection. Call with the lock held."""
         self._cancel_idle_disconnect()
         self._was_idle_disconnected = False
         if not self.client.is_connected:
@@ -351,6 +362,9 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 )
 
             await self.client.connect()
+            if self._unloaded:
+                # Unloaded while connecting: don't leave a connection behind.
+                await self.client.disconnect()
 
     async def async_start_cook(
         self,
@@ -465,6 +479,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     async def async_unload(self) -> None:
         """Clean up coordinator on integration unload."""
+        self._unloaded = True
         self._cancel_idle_disconnect()
         if self._unsubscribe_service_call:
             self._unsubscribe_service_call()

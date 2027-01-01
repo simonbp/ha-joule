@@ -98,6 +98,8 @@ def _setup_stubs() -> None:
     ha_core = ModuleType("homeassistant.core")
     ha_core.HomeAssistant = MagicMock
     ha_core.ServiceCall = MagicMock
+    ha_core.ServiceResponse = dict
+    ha_core.SupportsResponse = Enum("SupportsResponse", "NONE OPTIONAL ONLY")
     ha_core.CALLBACK_TYPE = Any
     ha_core.callback = lambda f: f
     sys.modules["homeassistant.core"] = ha_core
@@ -153,6 +155,12 @@ def _setup_stubs() -> None:
         @property
         def config_entry(self):
             return getattr(self, "_config_entry", None)
+
+        def async_show_menu(self, **kwargs):
+            return {"type": "menu", **kwargs}
+
+        def async_abort(self, **kwargs):
+            return {"type": "abort", **kwargs}
 
         def async_show_form(self, **kwargs):
             return {"type": "form", **kwargs}
@@ -273,6 +281,20 @@ def _setup_stubs() -> None:
     ha_ep.AddEntitiesCallback = MagicMock
     sys.modules["homeassistant.helpers.entity_platform"] = ha_ep
 
+    # homeassistant.helpers.restore_state
+    ha_rs = ModuleType("homeassistant.helpers.restore_state")
+    ha_rs.ExtraStoredData = type("ExtraStoredData", (), {})
+
+    class RestoreEntity:
+        async def async_added_to_hass(self):
+            pass
+
+        async def async_get_last_extra_data(self):
+            return getattr(self, "_test_extra", None)
+
+    ha_rs.RestoreEntity = RestoreEntity
+    sys.modules["homeassistant.helpers.restore_state"] = ha_rs
+
     # homeassistant.helpers.device_registry
     ha_dr = ModuleType("homeassistant.helpers.device_registry")
     ha_dr.async_get = MagicMock()
@@ -283,6 +305,12 @@ def _setup_stubs() -> None:
     ha_er.async_get = MagicMock()
     ha_helpers.entity_registry = ha_er
     sys.modules["homeassistant.helpers.entity_registry"] = ha_er
+
+    # homeassistant.helpers.config_validation
+    ha_cv = ModuleType("homeassistant.helpers.config_validation")
+    ha_cv.multi_select = lambda options: options
+    ha_helpers.config_validation = ha_cv
+    sys.modules["homeassistant.helpers.config_validation"] = ha_cv
 
     # homeassistant.helpers.trigger
     ha_trig = ModuleType("homeassistant.helpers.trigger")
@@ -347,6 +375,7 @@ def _setup_stubs() -> None:
 
     class SensorStateClass(StrEnum):
         MEASUREMENT = "measurement"
+        TOTAL_INCREASING = "total_increasing"
 
     class SensorEntityDescription:
         def __init__(self, **kwargs):
@@ -425,14 +454,16 @@ def _setup_stubs() -> None:
 
 _setup_stubs()
 
-from joule_ble import CookState, ErrorState, JouleClient, JouleState
+from custom_components.joule.patched_client import PatchedJouleClient
+from joule_ble import CookState, ErrorState, JouleState
 
 
 @pytest.fixture
 def mock_joule_client():
     """Create a configured mock JouleClient."""
-    client = MagicMock(spec=JouleClient)
+    client = MagicMock(spec=PatchedJouleClient)
     client.is_connected = True
+    client.has_live_data = True
     client._callbacks = []
 
     state = JouleState(

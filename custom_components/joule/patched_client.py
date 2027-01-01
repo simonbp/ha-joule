@@ -45,6 +45,7 @@ FEED_CHECK_INTERVAL = 2.0
 FEED_WAIT_FOR_POINT = 5.0
 
 RESULT_NOT_FOUND = 5
+LATE_READING = 5.0  # seconds after a start in which "off" may be old news
 
 
 class PatchedJouleClient(JouleClient):
@@ -67,6 +68,9 @@ class PatchedJouleClient(JouleClient):
         self.joule_clock: int | None = None  # its own idea of the time
         self.joule_clock_at = 0.0  # when we heard that
         self.readings_received = 0
+        self.timer_in_joule = False  # the Joule has the cook time of this cook
+        self._offer_cook_time = False
+        self._started_at = 0.0
 
     def _use_new_handle(self) -> None:
         """Give what follows its own stream number; close the old one later."""
@@ -124,7 +128,34 @@ class PatchedJouleClient(JouleClient):
             if f.name not in ("handle", "senderAddress", "recipientAddress")
         ]
         self.record.note("sent " + "+".join(kinds))
+        if not self._is_breville_profile:
+            self._add_cook_time(msg)
         return await super()._send_message(msg, *args, **kwargs)
+
+    def _add_cook_time(self, msg: Any) -> None:
+        """Give the Joule the cook time where the library leaves it out.
+
+        - At the start, so that the Joule runs the timer itself.
+        - With a new target while the timer runs. Without it, the Joule ends
+          the timer at once.
+        """
+        if msg.HasField("startProgramRequest"):
+            self.timer_in_joule = False
+            if self._offer_cook_time and self._pending_cook_time_seconds > 0:
+                program = msg.startProgramRequest.circulatorProgram
+                program.programType = joule_pb2.AUTOMATIC
+                program.cookTime = self._pending_cook_time_seconds
+                self.timer_in_joule = True
+        elif msg.HasField("updateProgramRequest"):
+            update = msg.updateProgramRequest
+            if update.HasField("cookTime") or not self._state.time_remaining_seconds:
+                return
+            if not self._state.cook_time_seconds:
+                raise JouleCommandError(
+                    "The target did not change. Home Assistant does not know the "
+                    "cook time, and the change would end the timer"
+                )
+            update.cookTime = int(self._state.cook_time_seconds)
 
     def _handle_notification(self, characteristic: Any, data: bytearray) -> None:
         """Note the alert, then handle it as usual."""
@@ -199,9 +230,18 @@ class PatchedJouleClient(JouleClient):
         """Return True once the Joule has the cook time."""
         return self._timer_started
 
-    def resume_cook(self, seconds: int, target_temp_c: float) -> None:
-        """Know again what this cook still needs, after a restart."""
-        self._pending_cook_time_seconds = seconds
+    def resume_cook(
+        self,
+        seconds: int,
+        target_temp_c: float,
+        timer_in_joule: bool,
+        waiting: bool,
+    ) -> None:
+        """Know this cook again, after a restart of Home Assistant."""
+        self._state.cook_time_seconds = seconds
+        self.timer_in_joule = timer_in_joule
+        if waiting:  # the timer has not started
+            self._pending_cook_time_seconds = seconds
         if self._state.target_temp_c is None:
             self._state.target_temp_c = target_temp_c
 
@@ -288,6 +328,19 @@ class PatchedJouleClient(JouleClient):
         if self._feed_restarted:
             _LOGGER.warning("Joule readings are back after asking for them again")
             self._feed_restarted = False
+        if dp.HasField("programStep"):
+            if dp.programStep == joule_pb2.WAIT_FOR_FOOD:
+                # It waits only if it has the cook time, whoever started it.
+                self.timer_in_joule = True
+            elif (
+                not self._is_breville_profile
+                and dp.programStep == joule_pb2.UNKNOWN
+                and self._last_point - self._started_at > LATE_READING
+            ):
+                # Off. Don't use the old cook time for a cook that we don't start.
+                self._pending_cook_time_seconds = 0
+                self._state.cook_time_seconds = None
+                self.timer_in_joule = False
         super()._handle_circulator_data_point(dp)
 
     def _handle_disconnect(self, client: Any) -> None:
@@ -384,4 +437,35 @@ class PatchedJouleClient(JouleClient):
         """Start, and retry once if the feed had ended."""
         await self.stop_check("a start was requested")
         start = super().start_cook
-        await self._retry_if_feed_ended(lambda: start(*args, **kwargs))
+
+        async def run() -> None:
+            self._started_at = time.monotonic()
+            await start(*args, **kwargs)
+            self._started_at = time.monotonic()
+
+        self._offer_cook_time = not self._is_breville_profile
+        try:
+            await self._retry_if_feed_ended(run)
+        except JouleCommandError as err:
+            if not self.timer_in_joule:
+                raise
+            _LOGGER.warning(
+                "The Joule refused to keep the cook time (code %s). "
+                "Home Assistant keeps it until food is added",
+                err.result_code,
+            )
+            self._offer_cook_time = False
+            await self._retry_if_feed_ended(run)
+
+    async def drop_food(self) -> None:
+        """Food is in. If the Joule has the cook time, only tell it that."""
+        if self._is_breville_profile or not self.timer_in_joule:
+            await super().drop_food()
+            return
+        # With a cook time here, the library would send it once more.
+        seconds, self._pending_cook_time_seconds = self._pending_cook_time_seconds, 0
+        try:
+            await super().drop_food()
+        except BaseException:
+            self._pending_cook_time_seconds = seconds
+            raise

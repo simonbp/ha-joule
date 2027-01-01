@@ -21,6 +21,7 @@ from joule_ble import (
     CookState,
     ErrorState,
     JouleClient,
+    JouleCommandError,
     JouleConnectionError,
     JouleState,
 )
@@ -554,7 +555,10 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     async def async_set_temperature(self, target_temp_c: float) -> None:
         """Update target temperature setpoint."""
         await self.async_ensure_connected()
-        await self.client.set_temperature(target_temp_c)
+        try:
+            await self.client.set_temperature(target_temp_c)
+        except JouleCommandError as err:
+            raise HomeAssistantError(f"Joule: {err}") from err
         self.async_set_updated_data(self.client.state)
 
     async def async_stop_cook(self) -> None:

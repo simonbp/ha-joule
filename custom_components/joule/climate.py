@@ -26,7 +26,7 @@ from .const import (
 )
 from .coordinator import JouleDataUpdateCoordinator
 from .entity import JouleEntity
-from .reports import WaitingCook
+from .reports import RunningCook
 
 
 async def async_setup_entry(
@@ -43,7 +43,7 @@ class JouleTargetData(ExtraStoredData):
     """What we know about the cook, kept across restarts and reloads."""
 
     def __init__(
-        self, target_temp_c: float | None, cook: WaitingCook | None = None
+        self, target_temp_c: float | None, cook: RunningCook | None = None
     ) -> None:
         """Initialize the stored data."""
         self.target_temp_c = target_temp_c
@@ -53,22 +53,28 @@ class JouleTargetData(ExtraStoredData):
         """Return the stored data."""
         data: dict[str, Any] = {"target_temp_c": self.target_temp_c}
         if (cook := self.cook) and cook.started:
-            data["waiting_cook"] = {
+            data["running_cook"] = {
                 "seconds": cook.seconds,
                 "target_temp_c": cook.target_temp_c,
                 "started": cook.started.isoformat(),
+                "timer_in_joule": cook.timer_in_joule,
             }
         return data
 
 
-def _saved_cook(data: dict[str, Any]) -> WaitingCook | None:
+def _saved_cook(data: dict[str, Any]) -> RunningCook | None:
     """Return the saved cook, or None if it is missing or damaged."""
     try:
-        saved = data["waiting_cook"]
+        saved = data["running_cook"]
         started = dt_util.parse_datetime(saved["started"])
         if started is None or started.tzinfo is None:
             return None
-        return WaitingCook(int(saved["seconds"]), float(saved["target_temp_c"]), started)
+        return RunningCook(
+            int(saved["seconds"]),
+            float(saved["target_temp_c"]),
+            started,
+            saved.get("timer_in_joule") is True,
+        )
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -104,8 +110,8 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
             return
         data = extra.as_dict()
         reports = self.coordinator.reports
-        if reports.waiting_cook is None:
-            reports.waiting_cook = _saved_cook(data)
+        if reports.running_cook is None:
+            reports.running_cook = _saved_cook(data)
         target = data.get("target_temp_c")
         if target is not None and MIN_TEMP_C <= target <= MAX_TEMP_C:
             self._attr_native_target_temperature = target
@@ -132,7 +138,7 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
     @property
     def extra_restore_state_data(self) -> JouleTargetData:
         """Save the target if it is known."""
-        cook = self.coordinator.reports.waiting_cook
+        cook = self.coordinator.reports.running_cook
         if (running := self._running_target) is not None:
             return JouleTargetData(running, cook)
         return JouleTargetData(

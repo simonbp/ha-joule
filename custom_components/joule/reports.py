@@ -75,12 +75,13 @@ COOK_TIMES = {
 
 
 @dataclass
-class WaitingCook:
-    """A cook whose timer has not started. Only Home Assistant knows its time."""
+class RunningCook:
+    """The cook that runs now. The Joule does not tell its target or cook time."""
 
     seconds: int
     target_temp_c: float
     started: datetime | None
+    timer_in_joule: bool = False
 
 
 def _request(name: str) -> Any:
@@ -125,7 +126,7 @@ class Reports:
         self._last_event: tuple[int, int, int] | None = None
         self.stop_is_current = False  # nothing has started since that stop
         self._stopped_by_us = False
-        self.waiting_cook: WaitingCook | None = None  # saved across restarts
+        self.running_cook: RunningCook | None = None  # saved across restarts
 
         self._due: dict[str, float] = {"wifi": 0.0, "counters": 0.0}
         self._tries: dict[str, int] = {}
@@ -194,7 +195,7 @@ class Reports:
         self._remaining = state.time_remaining_seconds
         self._step = state.program_step
         self._had_error = state.has_error
-        self._keep_cook_time(state)
+        self._keep_cook(state)
 
         if now - self._link_at < SETTLE or client.check_running:
             return
@@ -210,31 +211,24 @@ class Reports:
             self._task = asyncio.create_task(self._ask(name))
             return
 
-    def _keep_cook_time(self, state: JouleState) -> None:
-        """Keep the cook time until the timer starts, also through a restart.
+    def _keep_cook(self, state: JouleState) -> None:
+        """Keep the target and the cook time, also through a restart.
 
-        The Joule gets the cook time only when food is added. After a restart,
-        use the saved time only if the Joule says that it is the same cook.
+        After a restart, use them only if the Joule says it is the same cook.
         """
-        client, kept = self._client, self.waiting_cook
+        client, kept = self._client, self.running_cook
         started = self.cook.get("cook_started")
-        if not state.is_cooking:
-            self.waiting_cook = None
-        elif client.waiting_cook_time > 0:
+        if not state.is_cooking or self.cook.get("cook_finished"):
+            self.running_cook = None
+        elif state.cook_time_seconds:
             if state.target_temp_c is not None:
-                self.waiting_cook = WaitingCook(
-                    client.waiting_cook_time, state.target_temp_c, started
+                self.running_cook = RunningCook(
+                    state.cook_time_seconds,
+                    state.target_temp_c,
+                    started,
+                    client.timer_in_joule,
                 )
-        elif kept is None:
-            return
-        elif (
-            client.timer_started
-            or state.time_remaining_seconds
-            or self.cook.get("food_added")
-            or self.cook.get("cook_finished")
-        ):
-            self.waiting_cook = None
-        elif started is not None:
+        elif kept is not None and started is not None:
             if (
                 kept.started is None
                 or abs((started - kept.started).total_seconds()) > SAME_COOK
@@ -242,10 +236,17 @@ class Reports:
                 _LOGGER.warning(
                     "Another cook runs now, so the saved cook time is not used"
                 )
-                self.waiting_cook = None
+                self.running_cook = None
                 return
             _LOGGER.info("The cook time is known again after a restart")
-            client.resume_cook(kept.seconds, kept.target_temp_c)
+            waiting = not (
+                client.timer_started
+                or state.time_remaining_seconds
+                or self.cook.get("food_added")
+            )
+            client.resume_cook(
+                kept.seconds, kept.target_temp_c, kept.timer_in_joule, waiting
+            )
 
     def _note_moments(self, state: JouleState, now: float) -> None:
         """Note what we see happen. The Joule never tells when food was added."""

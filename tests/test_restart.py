@@ -11,7 +11,7 @@ import custom_components.joule.ask as ask
 import custom_components.joule.coordinator as coo
 import custom_components.joule.restart as rs
 from custom_components.joule.climate import JouleClimate, JouleTargetData, _saved_cook
-from custom_components.joule.reports import WaitingCook
+from custom_components.joule.reports import RunningCook
 from tests.test_local_patch import FakeJoule, env  # noqa: F401
 from tests.test_reports import mem, settled, start, until  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
@@ -51,9 +51,10 @@ async def first_part(env, mem):
     mem["cook"] = {"programStartedTimestamp": mem["now"]() - 400_000}; mem["left"] = 0
     co, j = await start(env); d = await dial(co)
     await co.async_start_cook(target_temp_c=46.1, cook_time_minutes=90)
-    await until(lambda: co.reports.waiting_cook and co.reports.waiting_cook.started)
+    await until(lambda: co.reports.running_cook and co.reports.running_cook.started)
     saved = Saved(d.extra_restore_state_data.as_dict()); await co.async_unload()
-    assert saved.data["waiting_cook"]["seconds"] == 5400
+    assert saved.data["running_cook"]["seconds"] == 5400
+    saved.data["running_cook"]["timer_in_joule"] = False  # a Joule that refused the cook time
     return saved
 
 
@@ -63,21 +64,19 @@ async def test_cook_time_survives_a_restart(env, mem, updates):
     await until(lambda: co.data.program_step == CookState.WAITING_FOR_FOOD)
     await co.async_drop_food()
     assert updates[-1].cookTime == 5400 and round(updates[-1].setPoint, 1) == 46.1
-    await until(lambda: co.reports.waiting_cook is None); assert co.client.waiting_cook_time == 0
+    assert co.client.waiting_cook_time == 0
     await co.async_unload()
 
 
-@pytest.mark.parametrize("why", ["another cook", "timer runs", "finished", "stopped"])
+@pytest.mark.parametrize("why", ["another cook", "finished", "stopped"])
 async def test_saved_cook_time_is_not_used(env, mem, updates, why):
     saved = await first_part(env, mem)
     if why == "another cook":
         mem["cook"] = {"programStartedTimestamp": mem["now"]() - 60_000}
-    elif why == "timer runs":
-        mem["left"] = 1000
     elif why == "finished":
         mem["cook"]["cookFinishedTimestamp"] = mem["now"]() - 10_000
     co, j = await start(env); j.step = pb.UNKNOWN if why == "stopped" else pb.COOK
-    await dial(co, saved); await until(lambda: co.reports.waiting_cook is None)
+    await dial(co, saved); await until(lambda: co.reports.running_cook is None)
     await asyncio.sleep(0.1)
     assert co.client.waiting_cook_time == 0 and not updates
     assert co.data.program_step != CookState.WAITING_FOR_FOOD
@@ -86,15 +85,15 @@ async def test_saved_cook_time_is_not_used(env, mem, updates, why):
 
 async def test_second_restart_before_contact_keeps_it(env, mem):
     saved = await first_part(env, mem)
-    co = MagicMock(data=None, is_cooking=False); co.reports.waiting_cook = None
-    d = await dial(co, saved); assert d.extra_restore_state_data.as_dict()["waiting_cook"] == saved.data["waiting_cook"]
+    co = MagicMock(data=None, is_cooking=False); co.reports.running_cook = None
+    d = await dial(co, saved); assert d.extra_restore_state_data.as_dict()["running_cook"] == saved.data["running_cook"]
 
 
 def test_damaged_data_is_ignored():
     good = {"seconds": 60, "target_temp_c": 50, "started": "2027-01-01T10:00:00+00:00"}
-    assert isinstance(_saved_cook({"waiting_cook": good}), WaitingCook)
-    for bad in ({}, {"waiting_cook": None}, {"waiting_cook": {**good, "started": "x"}},
-                {"waiting_cook": {**good, "seconds": None}}, {"waiting_cook": {**good, "started": "2027-01-01T10:00:00"}}):
+    assert isinstance(_saved_cook({"running_cook": good}), RunningCook)
+    for bad in ({}, {"running_cook": None}, {"running_cook": {**good, "started": "x"}},
+                {"running_cook": {**good, "seconds": None}}, {"running_cook": {**good, "started": "2027-01-01T10:00:00"}}):
         assert _saved_cook(bad) is None
 
 

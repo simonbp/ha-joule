@@ -8,8 +8,8 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 - **Stop reason:** Sensors show why and when the last cook stopped. Error notices give the cause when the Joule reports it.
 - **Cook times:** After a drop, it reads the cook times from the Joule again.
 - **Stop with the button:** Hold the top button for about 2 seconds. A short press does not stop the Joule that we tested. Home Assistant shows a normal stop, not an error.
-- **Target temperature:** The temperature of the last cook is the default for the next one. You can change it at any time.
-- **Cook time:** The Joule gets the cook time when you add food. If Home Assistant restarts before that, it still knows the cook time.
+- **Target temperature:** The temperature of the last cook is the default for the next one. You can change it until the timer ends. A change does not end the timer.
+- **Cook time:** The Joule gets the cook time at the start and runs the timer itself. If Home Assistant stops, press **Food added** when it is back. If the Joule refuses the cook time at the start, Home Assistant keeps it until you add food.
 - **Restart:** A button restarts the Joule, as if you unplug it for a moment. It does not work during a cook.
 - **Saved Wi-Fi:** A sensor shows how many networks the Joule has saved. `joule.forget_wifi` can erase them. Then you can control the Joule only over Bluetooth. You cannot undo this. To use Wi-Fi again, set it up in the Breville app.
 - **Light:** `joule.display_light` shows a color for the time you choose (10 seconds by default). A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Then the Joule shows its own light again.
@@ -26,7 +26,8 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 - This version needs Home Assistant 2026.11 or later.
 - We have not seen an automatic low-water stop with this version. Do not rely on it for safety.
 - Home Assistant can restart after the timer ends, while the Joule still holds the temperature. Then a "timer finished" automation can run a second time. If it restarts while the Joule waits for food, a "water is ready" automation can also run a second time.
-- If Home Assistant stops without a normal shutdown, for example after a power failure, it can lose the cook time. Then the Joule holds the temperature without a timer.
+- If Home Assistant stops without a normal shutdown while the timer runs, it can forget the cook time. The timer continues. But you cannot change the target until the timer ends, because that would end the timer.
+- After the timer ends, the Joule holds the temperature. It does not stop by itself.
 
 The rest of this page is the original description.
 

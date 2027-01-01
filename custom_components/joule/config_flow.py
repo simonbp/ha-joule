@@ -27,11 +27,9 @@ from joule_ble import (
 from .const import (
     CONF_AUTO_START_TIMER,
     CONF_IDLE_TIMEOUT,
-    CONF_STATUS_COLORS,
     DEFAULT_AUTO_START_TIMER,
     DEFAULT_IDLE_TIMEOUT,
     DEFAULT_NAME,
-    DEFAULT_STATUS_COLORS,
     DOMAIN,
     UUID_BREVILLE_SERVICE,
     UUID_CHEFSTEP_STREAM_SERVICE,
@@ -303,12 +301,6 @@ class JouleOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="settings",
             data_schema=vol.Schema(
                 {
-                    vol.Optional(
-                        CONF_STATUS_COLORS,
-                        default=self._entry.options.get(
-                            CONF_STATUS_COLORS, DEFAULT_STATUS_COLORS
-                        ),
-                    ): bool,
                     vol.Optional(
                         CONF_AUTO_START_TIMER,
                         default=self._entry.options.get(

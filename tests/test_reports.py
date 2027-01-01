@@ -16,6 +16,7 @@ import custom_components.joule.sensor as se
 import custom_components.joule.wifi as wf
 from custom_components.joule.button import JouleIdentifyButton
 from custom_components.joule.config_flow import JouleOptionsFlowHandler
+from custom_components.joule.light_show import COLORS
 from tests.test_local_patch import FakeJoule, coord, env, make, ready  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
 
@@ -381,22 +382,17 @@ async def test_light(env, mem):
     assert mem["led"] == [(pb.LED_COLOR_WHITE, pb.LED_PATTERN_DOUBLE_BLINK, 7500)]
     await co.async_display_light("purple", "breathe", 10)
     assert mem["led"][-1] == (pb.LED_COLOR_PURPLE, pb.LED_PATTERN_BREATHE, 10000)
-    for color in ("red", "green", "white", "off"):
-        with pytest.raises(HomeAssistantError, match="purple or blue"):
-            await co.async_display_light(color, "solid", 5)
-    assert len(mem["led"]) == 2
-    co.entry.options = {"allow_status_colors": True}; await co.async_display_light("red", "solid", 5)
-    assert mem["led"][-1][0] == pb.LED_COLOR_RED
+    for color, number in COLORS.items():
+        await co.async_display_light(color, "solid", 5); assert mem["led"][-1][0] == number
     j.step = pb.PRE_HEAT; await until(lambda: co.is_cooking); await co.async_display_light("blue", "solid", 5)
     assert co.is_cooking and j.commands == []
     mem["busy"] = True
     with pytest.raises(HomeAssistantError, match="already showing"):
         await co.async_display_light("blue", "solid", 5)
-    mem["busy"] = False; n = len(mem["led"]); j.error = pb.SOFT_ERROR; await until(lambda: co.has_error)
-    with pytest.raises(HomeAssistantError, match="reports a problem"):
-        await co.async_display_light("blue", "solid", 5)
-    with pytest.raises(HomeAssistantError, match="reports a problem"):
-        await JouleIdentifyButton(co, co.entry).async_press()
+    mem["busy"] = False; j.error = pb.SOFT_ERROR; await until(lambda: co.has_error)
+    await co.async_display_light("green", "solid", 5); assert mem["led"][-1][0] == pb.LED_COLOR_GREEN
+    await JouleIdentifyButton(co, co.entry).async_press(); assert mem["led"][-1][0] == pb.LED_COLOR_WHITE
+    assert co.has_error; n = len(mem["led"])  # the light never hides the fault in Home Assistant
     j.error = pb.NO_ERROR; await until(lambda: not co.has_error); co.client._last_point = None; j.feeding = False
     co._async_wait_for_readings = MagicMock(side_effect=lambda: asyncio.sleep(0))
     with pytest.raises(HomeAssistantError, match="No live readings"):

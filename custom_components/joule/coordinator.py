@@ -28,18 +28,16 @@ from joule_ble import (
 from .const import (
     CONF_AUTO_START_TIMER,
     CONF_IDLE_TIMEOUT,
-    CONF_STATUS_COLORS,
     CONF_TARGET_COOK_TIME,
     DEFAULT_AUTO_START_TIMER,
     DEFAULT_COOK_TIME_MINUTES,
     DEFAULT_IDLE_TIMEOUT,
-    DEFAULT_STATUS_COLORS,
     DOMAIN,
     EVENT_COOK_COMPLETED,
     EVENT_LOW_WATER,
     EVENT_WATER_AT_TEMPERATURE,
 )
-from .light_show import COLORS, FREE_COLORS, IDENTIFY, PATTERNS
+from .light_show import COLORS, IDENTIFY, PATTERNS
 from .reports import REASONS, Reports
 
 # What to do about each fault. Short sentences, one instruction each.
@@ -603,21 +601,12 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self, color: str, pattern: str, seconds: float
     ) -> None:
         """Show a color for a short time."""
-        if color not in FREE_COLORS and not self.entry.options.get(
-            CONF_STATUS_COLORS, DEFAULT_STATUS_COLORS
-        ):
-            raise HomeAssistantError(
-                f"The Joule uses {color} for its own messages. Use purple or blue, "
-                "or allow its status colors in the Joule's settings."
-            )
         await self._async_light(COLORS[color], PATTERNS[pattern], int(seconds * 1000))
 
     async def _async_light(self, color: int, pattern: int, milliseconds: int) -> None:
         try:
             await self._async_wait_for_readings()
-            await self.client.display_light(
-                color, pattern, milliseconds, ignore_error=self.stopped_by_button
-            )
+            await self.client.display_light(color, pattern, milliseconds)
         except JouleConnectionError as err:
             raise HomeAssistantError(f"Joule light: {err}") from err
 

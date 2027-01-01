@@ -1,9 +1,4 @@
-"""The Joule's own light: which colors and patterns it knows.
-
-The Joule uses most colors itself, for example orange for heating, green for
-ready and red for a problem. Only purple and blue have no meaning of their own,
-so the others must be allowed in the options first.
-"""
+"""The Joule's own light: which colors and patterns it knows."""
 
 from __future__ import annotations
 
@@ -19,7 +14,6 @@ COLORS = {
     "red": pb.LED_COLOR_RED,
     "off": pb.LED_COLOR_BLACK,
 }
-FREE_COLORS = ("purple", "blue")
 PATTERNS = {
     "solid": pb.LED_PATTERN_SOLID,
     "blink": pb.LED_PATTERN_BLINK,
@@ -28,7 +22,8 @@ PATTERNS = {
     "double_pulse": pb.LED_PATTERN_DOUBLE_PULSE,
 }
 
-# While our light shows, the Joule's own warning light may be hidden.
+# Any color may be shown at any time, because the limit brings the Joule's own
+# light back.
 MAX_SECONDS = 30
 DEFAULT_SECONDS = 10
 

@@ -40,11 +40,7 @@
         "title": "Joule Configuration Options",
         "data": {
           "auto_start_timer": "Auto-start timer when water reaches temperature",
-          "idle_timeout": "Idle disconnect timeout (seconds, 0 to disable)",
-          "allow_status_colors": "Allow the Joule's own status colors"
-        },
-        "data_description": {
-          "allow_status_colors": "The Joule uses white, green, yellow, orange, red and off for its own messages. If you allow them, an automation can show a color that looks like a real message."
+          "idle_timeout": "Idle disconnect timeout (seconds, 0 to disable)"
         }
       },
       "wifi": {

@@ -120,7 +120,7 @@ display_light:
   name: Show Light
   description: >-
     Shows a color on the Joule for a short time. Then the Joule shows its own
-    light again. Does not work while the Joule reports a problem.
+    light again.
   fields:
     device_id:
       name: Device
@@ -131,8 +131,8 @@ display_light:
     color:
       name: Color
       description: >-
-        Purple and blue always work. The Joule uses the other colors for its own
-        messages, so you must allow them in its settings first.
+        The Joule also uses some colors itself: orange while it heats, green
+        when it is ready and red for a problem.
       required: true
       default: purple
       selector:

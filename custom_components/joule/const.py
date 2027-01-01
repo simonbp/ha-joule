@@ -26,14 +26,12 @@ CONF_AUTH_SECRET = "auth_secret"
 CONF_AUTH_TOKEN = "auth_token"
 CONF_MODEL = "model"
 CONF_HARDWARE_ID = "hardware_id"
-CONF_STATUS_COLORS = "allow_status_colors"
 
 # Defaults
 DEFAULT_AUTO_START_TIMER = False
 DEFAULT_IDLE_TIMEOUT = 300  # 5 minutes idle before BLE disconnect
 DEFAULT_COOK_TIME_MINUTES = 60
 DEFAULT_TARGET_TEMP_C = 56.0
-DEFAULT_STATUS_COLORS = False
 MIN_TEMP_C = 20.0
 MAX_TEMP_C = 98.0
 

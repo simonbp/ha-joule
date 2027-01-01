@@ -45,7 +45,10 @@ from .reports import REASONS, Reports
 FAULT_TEXT = {
     "low_water": "The Joule stopped because the water is low. Add water.",
     "tipped_over": "The Joule stopped because it tipped over. Stand it up in the water.",
-    "overheating": "The Joule stopped because it got too hot. Unplug it. Let it cool.",
+    "overheating": (
+        "The Joule stopped because it got too hot. It can start again by itself "
+        "when it cools. To keep it off, unplug it. Let it cool for 10 minutes."
+    ),
     "power_loss": (
         "The Joule stopped because it lost power. It does not start again by "
         "itself. Check the food and the plug."

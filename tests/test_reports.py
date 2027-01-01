@@ -546,6 +546,12 @@ async def test_old_check_button_is_removed(monkeypatch):
     reg.async_remove.assert_called_once_with("button.old")
 
 
+def test_overheating_notice_warns_that_it_can_start_again():
+    from custom_components.joule.coordinator import FAULT_TEXT
+    text = FAULT_TEXT["overheating"]
+    assert "start again by itself" in text and "unplug it" in text
+
+
 def test_texts_cover_everything():
     from pathlib import Path
     d = json.loads((Path(rp.__file__).parent / "strings.json").read_text())["entity"]["sensor"]

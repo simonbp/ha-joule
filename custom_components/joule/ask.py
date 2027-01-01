@@ -2,7 +2,7 @@
 
 The Joule has few streams, and closes all of them when it runs out. So each
 question gets its own stream, which is closed before the next question.
-Questions run only while the Joule is off, and give way to a start or stop.
+Questions give way to a start or stop. Most run only while the Joule is off.
 Normal readings continue.
 """
 
@@ -13,6 +13,7 @@ import logging
 import random
 from typing import TYPE_CHECKING, Any
 
+from joule_ble import JouleConnectionError
 from joule_ble.client import joule_pb2
 
 if TYPE_CHECKING:
@@ -24,8 +25,15 @@ ASK_TIMEOUT = 8.0
 LOST = "the connection was lost"
 
 
+class JouleInterrupted(JouleConnectionError):
+    """Questions were stopped because something else came first."""
+
+
 class Questions:
     """A series of questions. Subclasses implement _run."""
+
+    while_running = False  # may be asked while the Joule heats
+    background = False  # nobody waits for it, so it gives way to anything
 
     def __init__(self, client: PatchedJouleClient) -> None:
         """Initialize the series."""
@@ -54,7 +62,8 @@ class Questions:
         task = self.task
         if task is None or task.done() or task is asyncio.current_task():
             return
-        _LOGGER.warning("Joule questions: stopping (%s)", reason)
+        level = logging.DEBUG if self.background else logging.WARNING
+        _LOGGER.log(level, "Joule questions: stopping (%s)", reason)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
@@ -87,7 +96,7 @@ class Questions:
         client = self._client
         if self._lost or client._client is not self._link or not client.is_connected:
             return LOST
-        if client.state.is_cooking:
+        if client.state.is_cooking and not self.while_running:
             return "the Joule started"
         return None
 
@@ -128,3 +137,39 @@ class Questions:
 
     async def _run(self) -> Any:
         raise NotImplementedError
+
+
+class OneQuestion(Questions):
+    """A single question. The result is the replies, or an error."""
+
+    def __init__(
+        self,
+        client: PatchedJouleClient,
+        request: Any,
+        reply_field: str,
+        *,
+        timeout: float | None = None,
+        while_running: bool = False,
+        background: bool = False,
+    ) -> None:
+        """Initialize the question."""
+        super().__init__(client)
+        self._request = request
+        self._field = reply_field
+        self._timeout = timeout
+        self.while_running = while_running
+        self.background = background
+
+    def _more_follows(self, reply: Any) -> bool:
+        """The counters come one by one; the last one says so."""
+        return (
+            self._reply_field == "getUsageDataReply"
+            and reply.result == joule_pb2.CS_ERROR_IO_IN_PROGRESS
+        )
+
+    async def _run(self) -> list[Any]:
+        """Ask it."""
+        replies, problem = await self._ask(self._request, self._field, self._timeout)
+        if problem:
+            raise JouleConnectionError(problem)
+        return replies

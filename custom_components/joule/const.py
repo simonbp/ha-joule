@@ -26,12 +26,14 @@ CONF_AUTH_SECRET = "auth_secret"
 CONF_AUTH_TOKEN = "auth_token"
 CONF_MODEL = "model"
 CONF_HARDWARE_ID = "hardware_id"
+CONF_STATUS_COLORS = "allow_status_colors"
 
 # Defaults
 DEFAULT_AUTO_START_TIMER = False
 DEFAULT_IDLE_TIMEOUT = 300  # 5 minutes idle before BLE disconnect
 DEFAULT_COOK_TIME_MINUTES = 60
 DEFAULT_TARGET_TEMP_C = 56.0
+DEFAULT_STATUS_COLORS = False
 MIN_TEMP_C = 20.0
 MAX_TEMP_C = 98.0
 
@@ -52,9 +54,13 @@ SERVICE_CLEAR_ERROR = "clear_error"
 SERVICE_IDENTIFY = "identify"
 SERVICE_PAIR = "pair"
 SERVICE_FORGET_WIFI = "forget_wifi"
+SERVICE_DISPLAY_LIGHT = "display_light"
 
 ATTR_TARGET_TEMP = "target_temperature"
 ATTR_CONFIRM = "confirm"
+ATTR_COLOR = "color"
+ATTR_PATTERN = "pattern"
+ATTR_DURATION = "duration"
 ATTR_COOK_TIME = "cook_time"
 ATTR_DELAYED_START = "delayed_start"
 ATTR_HOLDING_TEMP = "holding_temperature"

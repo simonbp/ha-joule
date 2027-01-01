@@ -14,6 +14,8 @@ from homeassistant.components.bluetooth import (
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
 from joule_ble import (
     JouleAuthenticationError,
     JouleBluetoothDeviceData,
@@ -25,15 +27,19 @@ from joule_ble import (
 from .const import (
     CONF_AUTO_START_TIMER,
     CONF_IDLE_TIMEOUT,
+    CONF_STATUS_COLORS,
     DEFAULT_AUTO_START_TIMER,
     DEFAULT_IDLE_TIMEOUT,
     DEFAULT_NAME,
+    DEFAULT_STATUS_COLORS,
     DOMAIN,
     UUID_BREVILLE_SERVICE,
     UUID_CHEFSTEP_STREAM_SERVICE,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+CONF_NETWORKS = "networks"
 
 
 class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -243,14 +249,66 @@ class JouleOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
+        """Offer the settings, and the saved Wi-Fi if this Joule has any."""
+        if self._coordinator is None or self._coordinator.client.is_breville_profile:
+            return await self.async_step_settings()
+        return self.async_show_menu(step_id="init", menu_options=["settings", "wifi"])
+
+    @property
+    def _coordinator(self) -> Any:
+        """Return the running Joule, or None."""
+        return self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id)
+
+    async def async_step_wifi(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Show the saved Wi-Fi networks, and forget the chosen ones."""
+        coordinator = self._coordinator
+        errors: dict[str, str] = {}
+        try:
+            if user_input is not None:
+                if chosen := set(user_input[CONF_NETWORKS]):
+                    await coordinator.async_saved_wifi(forget=chosen)
+                    return self.async_abort(reason="wifi_forgotten")
+                errors["base"] = "choose_network"
+            wifi = await coordinator.async_saved_wifi(forget=False)
+        except HomeAssistantError as err:
+            return self.async_abort(
+                reason="wifi_failed", description_placeholders={"error": str(err)}
+            )
+        if not wifi["saved_networks"]:
+            return self.async_abort(
+                reason="wifi_none" if wifi["local_only"] else "wifi_leftover"
+            )
+        names = {name: name for name in wifi["saved_networks"]}
+        return self.async_show_form(
+            step_id="wifi",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_NETWORKS, default=[]): cv.multi_select(names)}
+            ),
+            errors=errors,
+        )
+
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
         """Manage Joule options."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            # Keep the options that are not on this form, such as the cook time.
+            return self.async_create_entry(
+                title="", data={**self._entry.options, **user_input}
+            )
 
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(
                 {
+                    vol.Optional(
+                        CONF_STATUS_COLORS,
+                        default=self._entry.options.get(
+                            CONF_STATUS_COLORS, DEFAULT_STATUS_COLORS
+                        ),
+                    ): bool,
                     vol.Optional(
                         CONF_AUTO_START_TIMER,
                         default=self._entry.options.get(

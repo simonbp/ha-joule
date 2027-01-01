@@ -28,6 +28,20 @@ from joule_ble import CookState, JouleModel
 from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
 from .entity import JouleEntity
+from .reports import COOK_TIMES, STOP_OPTIONS, pb
+
+# Wear counters. Off unless you turn them on. Names say what was counted.
+COUNTERS: dict[str, int] = {
+    "motor_running_time": pb.MOTOR_RUNNING_MINS_LT,
+    "motor_revolutions": pb.TOTAL_REVOLUTIONS,
+    "motor_stalls": pb.NUM_MOTOR_STALLS,
+    "motor_overcurrents": pb.NUM_MOTOR_OVER_CURRENT_ERRORS,
+    "low_water_stops": pb.NUM_OOW_ERRORS,
+    "overheating_stops": pb.NUM_OVERTEMP_ERRORS,
+    "tilt_trips": pb.NUM_ACCELEROMETER_TRIPS,
+    "button_presses": pb.NUM_BUTTON_PRESSES,
+    "cooks_interrupted": pb.NUM_COOKS_INTERRUPTED,
+}
 
 COMMON_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
@@ -148,6 +162,14 @@ async def async_setup_entry(
         JouleSensor(coordinator, entry, desc) for desc in descriptions
     ]
     entities.append(JouleCookFinishTimeSensor(coordinator, entry))
+    if not is_breville:
+        entities.append(JouleStopReasonSensor(coordinator, entry))
+        entities.append(JouleStopTimeSensor(coordinator, entry))
+        entities.append(JouleSavedWifiSensor(coordinator, entry))
+        entities.extend(
+            JouleCookTimeSensor(coordinator, entry, key) for key in COOK_TIMES
+        )
+        entities.extend(JouleCounterSensor(coordinator, entry, key) for key in COUNTERS)
     async_add_entities(entities)
 
 
@@ -231,3 +253,132 @@ class JouleCookFinishTimeSensor(JouleEntity, SensorEntity):
                 seconds=self.coordinator.data.time_remaining_seconds
             )
         return None
+
+
+class JouleReportSensor(JouleEntity, SensorEntity):
+    """Something the original Joule remembers. Unknown means: can't tell."""
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry, key: str
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry)
+        self._key = key
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{entry.data['address']}_{key}"
+
+    @property
+    def available(self) -> bool:
+        """Keep showing it while disconnected: it is about the past."""
+        return True
+
+
+class JouleStopReasonSensor(JouleReportSensor):
+    """Why the Joule last stopped."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STOP_OPTIONS
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry, "last_stop_reason")
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the reason."""
+        return self.coordinator.reports.stop_reason
+
+
+class JouleStopTimeSensor(JouleReportSensor):
+    """When the Joule last stopped."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry, "last_stop")
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the time."""
+        return self.coordinator.reports.stop_time
+
+
+class JouleCookTimeSensor(JouleReportSensor):
+    """One moment of the current cook, or of the latest one we saw."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the time."""
+        return self.coordinator.reports.cook.get(self._key)
+
+
+class JouleSavedWifiSensor(JouleReportSensor):
+    """How many Wi-Fi networks the Joule remembers."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"networks"})
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry, "saved_wifi")
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of saved networks."""
+        wifi = self.coordinator.reports.wifi
+        return None if wifi is None else len(wifi["saved_networks"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the names, and whether the Joule is really local-only."""
+        wifi = self.coordinator.reports.wifi
+        if wifi is None:
+            return None
+        return {
+            "networks": wifi["saved_networks"],
+            "connected_to_wifi": wifi["connected_to_wifi"],
+            "cloud_login_saved": wifi["cloud_login_saved"],
+            "local_only": wifi["local_only"],
+        }
+
+
+class JouleCounterSensor(JouleReportSensor):
+    """A wear counter, read about once a day while this sensor is turned on."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry, key: str
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry, key)
+        if key == "motor_running_time":
+            self._attr_device_class = SensorDeviceClass.DURATION
+            self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
+            self._attr_suggested_unit_of_measurement = UnitOfTime.HOURS
+
+    async def async_added_to_hass(self) -> None:
+        """Ask for the counters from now on."""
+        await super().async_added_to_hass()
+        self.coordinator.reports.counters_wanted.add(self._key)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop asking for them."""
+        self.coordinator.reports.counters_wanted.discard(self._key)
+        await super().async_will_remove_from_hass()
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the count."""
+        return self.coordinator.reports.counters.get(COUNTERS[self._key])

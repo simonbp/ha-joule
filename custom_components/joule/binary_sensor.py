@@ -74,7 +74,7 @@ class JouleBinarySensor(JouleEntity, BinarySensorEntity):
 
         key = self.entity_description.key
         if key == "low_water":
-            return self.coordinator.data.low_water
+            return self.coordinator.low_water
         if key == "motor_fault":
             return self.coordinator.data.motor_fault
         if key == "heating":

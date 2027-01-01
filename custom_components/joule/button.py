@@ -76,8 +76,8 @@ class JouleIdentifyButton(JouleEntity, ButtonEntity):
         self._attr_unique_id = f"{entry.data['address']}_identify"
 
     async def async_press(self) -> None:
-        """Trigger identify."""
-        await self.coordinator.async_identify()
+        """Blink the light."""
+        await self.coordinator.async_identify_light()
 
 
 class JouleClearErrorButton(JouleEntity, ButtonEntity):

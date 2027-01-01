@@ -109,7 +109,9 @@ async def test_options_flow_handler():
 
     entry = ConfigEntry(options={"auto_start_timer": True, "idle_timeout": 600})
     handler = JouleOptionsFlowHandler(entry)
+    entry.entry_id = "x"
+    handler.hass = MagicMock(data={})
     result = await handler.async_step_init(user_input=None)
 
     assert result["type"] == "form"
-    assert result["step_id"] == "init"
+    assert result["step_id"] == "settings"

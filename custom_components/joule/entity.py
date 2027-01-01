@@ -35,6 +35,7 @@ class JouleEntity(CoordinatorEntity[JouleDataUpdateCoordinator]):
                 "model", "Joule Turbo" if is_breville else "Original Joule"
             ),
             sw_version=entry.data.get("firmware_version"),
+            serial_number=entry.data.get("serial_number"),
             hw_version=entry.data.get("hardware_version"),
         )
 

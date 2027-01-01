@@ -27,15 +27,35 @@ from joule_ble import (
 from .const import (
     CONF_AUTO_START_TIMER,
     CONF_IDLE_TIMEOUT,
+    CONF_STATUS_COLORS,
     CONF_TARGET_COOK_TIME,
     DEFAULT_AUTO_START_TIMER,
     DEFAULT_COOK_TIME_MINUTES,
     DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_STATUS_COLORS,
     DOMAIN,
     EVENT_COOK_COMPLETED,
     EVENT_LOW_WATER,
     EVENT_WATER_AT_TEMPERATURE,
 )
+from .light_show import COLORS, FREE_COLORS, IDENTIFY, PATTERNS
+from .reports import REASONS, Reports
+
+# What to do about each fault. Short sentences, one instruction each.
+FAULT_TEXT = {
+    "low_water": "The Joule stopped because the water is low. Add water.",
+    "tipped_over": "The Joule stopped because it tipped over. Stand it up in the water.",
+    "overheating": "The Joule stopped because it got too hot. Unplug it. Let it cool.",
+    "power_loss": "The Joule stopped because it lost power. Check the plug.",
+    "stuck_motor": (
+        "The Joule stopped because its motor turned too slowly. Unplug it. "
+        "Clean the impeller. Then try again."
+    ),
+    "bad_motor": (
+        "The Joule stopped because its motor drew too little power. "
+        "Unplug it. If this happens again, stop using it."
+    ),
+}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +104,9 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self._unsubscribe_service_call: CALLBACK_TYPE | None = None
         self._notification_id: str = f"joule_error_{self.address.replace(':', '_')}"
         self._notification_active: bool = False
+        self._notification_text: str | None = None
+        self.reports = Reports(client, self._handle_reports)
+        self._reports_failed = False
 
         # Register client callback
         self._unsubscribe_client_callbacks = self.client.register_callback(
@@ -120,6 +143,23 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         if hasattr(self.client, "state") and hasattr(self.client.state, "has_error"):
             return bool(self.client.state.has_error)
         return False
+
+    @property
+    def low_water(self) -> bool:
+        """Return True if the water is low.
+
+        The library assumes low water for any error with the motor stopped.
+        Once the Joule has named another cause, believe the Joule.
+        """
+        if not self.data or not self.data.low_water:
+            return False
+        reports = self.reports
+        other_cause = (
+            reports.stop_is_current
+            and reports.stop_reason in REASONS.values()
+            and reports.stop_reason != "low_water"
+        )
+        return not other_cause
 
     async def async_setup(self) -> None:
         """Set up Bluetooth callbacks and initial connection."""
@@ -277,21 +317,14 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         if is_error and not self._notification_active:
             self._notification_active = True
             dev_name = self.entry.data.get("name", f"Joule ({self.address})")
+            # The Joule tells the cause only when asked. Until then, this is
+            # our best guess; _handle_reports replaces it.
             err_msg = (
                 "Low water level detected. Please add water to the bath."
                 if state.low_water
                 else f"An error condition was reported: {state.error_state.value}."
             )
-            persistent_notification.async_create(
-                self.hass,
-                message=(
-                    f"**{dev_name} Error Alert**\n\n{err_msg}\n\n"
-                    "Dismissing this notification will automatically send a Clear Error "
-                    "command to the Joule, or you can use the **Clear Error** button."
-                ),
-                title=f"{dev_name} Alert",
-                notification_id=self._notification_id,
-            )
+            self._show_error(dev_name, err_msg)
         elif not is_error and self._notification_active:
             self._notification_active = False
             persistent_notification.async_dismiss(self.hass, self._notification_id)
@@ -302,7 +335,44 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         else:
             self._cancel_idle_disconnect()
 
+        try:
+            self.reports.update(state)
+        except Exception:
+            # The extras must never stop the readings, alerts or controls.
+            if not self._reports_failed:
+                _LOGGER.exception("Joule reports failed; readings continue")
+            self._reports_failed = True
         self.async_set_updated_data(state)
+
+    def _show_error(self, dev_name: str, err_msg: str) -> None:
+        """Show the error, or replace its text."""
+        self._notification_text = err_msg
+        persistent_notification.async_create(
+            self.hass,
+            message=(
+                f"**{dev_name} Error Alert**\n\n{err_msg}\n\n"
+                "Dismissing this notification will automatically send a Clear Error "
+                "command to the Joule, or you can use the **Clear Error** button."
+            ),
+            title=f"{dev_name} Alert",
+            notification_id=self._notification_id,
+        )
+
+    @callback
+    def _handle_reports(self) -> None:
+        """Show new answers from the Joule. Name the cause of an open error."""
+        reason = self.reports.stop_reason
+        if (
+            self._notification_active
+            and self.reports.stop_is_current
+            and reason in FAULT_TEXT
+            and FAULT_TEXT[reason] != self._notification_text
+        ):
+            self._show_error(
+                self.entry.data.get("name", f"Joule ({self.address})"),
+                FAULT_TEXT[reason],
+            )
+        self.async_update_listeners()
 
     def _schedule_idle_disconnect(self) -> None:
         """Schedule a clean BLE disconnect after idle timeout."""
@@ -417,6 +487,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         """Stop heating and circulating."""
         await self.async_ensure_connected()
         await self.client.stop_cook()
+        self.reports.note_stop_command()
         self.async_set_updated_data(self.client.state)
 
     async def async_drop_food(self) -> None:
@@ -447,17 +518,49 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 break
             await asyncio.sleep(0.5)
 
-    async def async_saved_wifi(self, forget: bool) -> dict[str, Any]:
-        """Return the Wi-Fi networks saved in the Joule; forget them if asked."""
+    async def async_identify_light(self) -> None:
+        """Blink the light, so that you can find the Joule."""
+        if self.client.is_breville_profile:
+            await self.async_identify()
+            return
+        await self._async_light(*IDENTIFY)
+
+    async def async_display_light(
+        self, color: str, pattern: str, seconds: float
+    ) -> None:
+        """Show a color for a short time."""
+        if color not in FREE_COLORS and not self.entry.options.get(
+            CONF_STATUS_COLORS, DEFAULT_STATUS_COLORS
+        ):
+            raise HomeAssistantError(
+                f"The Joule uses {color} for its own messages. Use purple or blue, "
+                "or allow its status colors in the Joule's settings."
+            )
+        await self._async_light(COLORS[color], PATTERNS[pattern], int(seconds * 1000))
+
+    async def _async_light(self, color: int, pattern: int, milliseconds: int) -> None:
         try:
             await self._async_wait_for_readings()
-            return await self.client.saved_wifi(forget)
+            await self.client.display_light(color, pattern, milliseconds)
         except JouleConnectionError as err:
+            raise HomeAssistantError(f"Joule light: {err}") from err
+
+    async def async_saved_wifi(self, forget: bool | set[str]) -> dict[str, Any]:
+        """Return the Wi-Fi networks saved in the Joule; forget all or some first."""
+        try:
+            await self._async_wait_for_readings()
+            result = await self.client.saved_wifi(forget)
+        except JouleConnectionError as err:
+            if forget:
+                self.reports.set_wifi(None)  # we can't tell what is left
             raise HomeAssistantError(f"Joule Wi-Fi: {err}") from err
+        self.reports.set_wifi(result)
+        return result
 
     async def async_check_connection(self) -> None:
         """Read what the Joule remembers. Reads only; refuses during a cook."""
         await self._async_wait_for_readings()
+        await self.client.make_room()
         try:
             self.client.start_check()
         except JouleConnectionError as err:
@@ -507,6 +610,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     async def async_unload(self) -> None:
         """Clean up coordinator on integration unload."""
         self._unloaded = True
+        await self.reports.unload()
         await self.client.stop_check("unloading")
         self._cancel_idle_disconnect()
         if self._unsubscribe_service_call:

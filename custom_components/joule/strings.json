@@ -30,12 +30,39 @@
   "options": {
     "step": {
       "init": {
+        "title": "Joule",
+        "menu_options": {
+          "settings": "Settings",
+          "wifi": "Forget saved Wi-Fi networks"
+        }
+      },
+      "settings": {
         "title": "Joule Configuration Options",
         "data": {
           "auto_start_timer": "Auto-start timer when water reaches temperature",
-          "idle_timeout": "Idle disconnect timeout (seconds, 0 to disable)"
+          "idle_timeout": "Idle disconnect timeout (seconds, 0 to disable)",
+          "allow_status_colors": "Allow the Joule's own status colors"
+        },
+        "data_description": {
+          "allow_status_colors": "The Joule uses white, green, yellow, orange, red and off for its own messages. If you allow them, an automation can show a color that looks like a real message."
+        }
+      },
+      "wifi": {
+        "title": "Saved Wi-Fi networks",
+        "description": "Choose the networks that the Joule must forget. You can't undo this. To use Wi-Fi again, set it up in the Joule app. Bluetooth control keeps working.",
+        "data": {
+          "networks": "Networks to forget"
         }
       }
+    },
+    "error": {
+      "choose_network": "Choose at least one network."
+    },
+    "abort": {
+      "wifi_forgotten": "Done. The Joule forgot the networks you chose.",
+      "wifi_none": "The Joule has no saved Wi-Fi networks. You can control it only over Bluetooth.",
+      "wifi_leftover": "The Joule has no saved Wi-Fi networks, but it is still on Wi-Fi or has a cloud login. Unplug it for 10 seconds. Then look again.",
+      "wifi_failed": "{error}"
     }
   },
   "entity": {
@@ -96,6 +123,73 @@
           "turbo_enabled": "Active",
           "turbo_timed_out": "Timed Out"
         }
+      },
+      "last_stop_reason": {
+        "name": "Last stop reason",
+        "state": {
+          "home_assistant": "Stopped from Home Assistant",
+          "button_pressed": "Button pressed",
+          "low_water": "Low water",
+          "tipped_over": "Tipped over",
+          "overheating": "Overheating",
+          "power_loss": "Power loss",
+          "stuck_motor": "Motor too slow",
+          "bad_motor": "Motor power too low",
+          "bad_heater": "Heater fault",
+          "heater_thermistor": "Heater sensor fault",
+          "bath_thermistor": "Water sensor fault",
+          "pressure_sensor": "Pressure sensor fault",
+          "accelerometer": "Tilt sensor fault",
+          "firmware_crash": "Joule software crash",
+          "hardware_failure": "Hardware failure",
+          "other": "Other reason",
+          "not_recorded": "Not recorded by the Joule"
+        }
+      },
+      "last_stop": {
+        "name": "Last stop"
+      },
+      "cook_started": {
+        "name": "Cook started"
+      },
+      "water_ready": {
+        "name": "Water ready"
+      },
+      "food_added": {
+        "name": "Food added"
+      },
+      "cook_finished": {
+        "name": "Cook finished"
+      },
+      "saved_wifi": {
+        "name": "Saved Wi-Fi networks"
+      },
+      "motor_running_time": {
+        "name": "Motor running time"
+      },
+      "motor_revolutions": {
+        "name": "Motor revolutions"
+      },
+      "motor_stalls": {
+        "name": "Motor stalls"
+      },
+      "motor_overcurrents": {
+        "name": "Motor overcurrents"
+      },
+      "low_water_stops": {
+        "name": "Low water stops"
+      },
+      "overheating_stops": {
+        "name": "Overheating stops"
+      },
+      "tilt_trips": {
+        "name": "Tilt trips"
+      },
+      "button_presses": {
+        "name": "Button presses"
+      },
+      "cooks_interrupted": {
+        "name": "Cooks interrupted"
       }
     },
     "binary_sensor": {

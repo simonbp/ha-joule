@@ -29,7 +29,7 @@ from joule_ble import (
 from joule_ble.client import joule_pb2
 from joule_ble.const import UUID_BREVILLE_SERVICE
 
-from .ask import Questions
+from .ask import JouleInterrupted, OneQuestion, Questions
 from .connection_check import ConnectionCheck
 from .drop_record import DropRecord
 from .wifi import SavedWifi
@@ -63,6 +63,8 @@ class PatchedJouleClient(JouleClient):
         self._handles_to_end: list[int] = []
         self._setting_up = False
         self._login_timed_out = False
+        self.joule_clock: int | None = None  # its own idea of the time
+        self.joule_clock_at = 0.0  # when we heard that
 
     def _use_new_handle(self) -> None:
         """Give what follows its own stream number; close the old one later."""
@@ -145,24 +147,65 @@ class PatchedJouleClient(JouleClient):
             raise JouleConnectionError("Another check is still running")
         if self.is_breville_profile or not self.has_live_data:
             raise JouleConnectionError("No live readings from the Joule")
-        if self.state.is_cooking:
+        if self.state.is_cooking and not questions.while_running:
             raise JouleConnectionError("The Joule is running; turn it off first")
         self.check = questions
         questions.start()
+
+    async def make_room(self) -> None:
+        """Stop a background question, so that something else can be asked."""
+        if self.check_running and self.check.background:
+            await self.check.stop("something else came first")
+
+    async def run_questions(self, job: Questions) -> Any:
+        """Run questions and return their result."""
+        if not job.background:
+            await self.make_room()
+        self._start_questions(job)
+        assert job.task is not None
+        try:
+            await asyncio.wait([job.task])
+        except asyncio.CancelledError:
+            await job.stop("no longer needed")
+            raise
+        if job.task.cancelled():
+            raise JouleInterrupted("Stopped early because the Joule was needed")
+        return job.task.result()
+
+    async def display_light(self, color: int, pattern: int, milliseconds: int) -> None:
+        """Show a light for a limited time. The Joule then shows its own again."""
+        if self.state.has_error:
+            raise JouleConnectionError(
+                "The Joule reports a problem, so its own light must stay visible"
+            )
+        msg = joule_pb2.StreamMessage()
+        msg.displayLedRequest.ledColor = color
+        msg.displayLedRequest.ledPattern = pattern
+        msg.displayLedRequest.durationMilliseconds = milliseconds
+        replies = await self.run_questions(
+            OneQuestion(self, msg, "displayLedReply", while_running=True)
+        )
+        result = replies[-1].result
+        if result == joule_pb2.CS_ERROR_BUSY:
+            raise JouleConnectionError("The Joule is already showing a light")
+        if result != joule_pb2.CS_SUCCESS:
+            raise JouleConnectionError(f"The Joule refused the light (code {result})")
 
     def start_check(self) -> None:
         """Start the connection check."""
         self._start_questions(ConnectionCheck(self))
 
-    async def saved_wifi(self, forget: bool = False) -> dict[str, Any]:
-        """Return the saved Wi-Fi networks; forget them first if asked."""
-        job = SavedWifi(self, forget)
-        self._start_questions(job)
-        assert job.task is not None
-        await asyncio.wait([job.task])
-        if job.task.cancelled():
-            raise job._fail("Stopped early because the Joule was needed")
-        return job.task.result()
+    async def saved_wifi(
+        self, forget: bool | set[str] = False, background: bool = False
+    ) -> dict[str, Any]:
+        """Return the saved Wi-Fi networks; forget all or some first if asked."""
+        job = SavedWifi(self, forget, background)
+        try:
+            return await self.run_questions(job)
+        except JouleInterrupted as err:
+            if background:
+                raise
+            raise job._fail(str(err)) from err
 
     async def stop_check(self, reason: str) -> None:
         """Stop the connection check, if one runs."""
@@ -200,6 +243,7 @@ class PatchedJouleClient(JouleClient):
     async def _setup_services(self, auto_start_feed: bool = True) -> None:
         """Forget the old feed, set up as usual, then watch the new feed."""
         self._last_point = None
+        self.joule_clock = None
         self._latest_feed_id = 0
         self._latest_seq_num = 0
         self._feed_ready_event.clear()
@@ -222,6 +266,9 @@ class PatchedJouleClient(JouleClient):
     def _handle_circulator_data_point(self, dp: Any) -> None:
         """Note the time of each reading."""
         self._last_point = time.monotonic()
+        if dp.timestamp:
+            self.joule_clock = dp.timestamp
+            self.joule_clock_at = self._last_point
         if self._feed_restarted:
             _LOGGER.warning("Joule readings are back after asking for them again")
             self._feed_restarted = False

@@ -115,3 +115,68 @@ forget_wifi:
       default: false
       selector:
         boolean:
+
+display_light:
+  name: Show Light
+  description: >-
+    Shows a color on the Joule for a short time. Then the Joule shows its own
+    light again. Does not work while the Joule reports a problem.
+  fields:
+    device_id:
+      name: Device
+      description: The Joule device.
+      selector:
+        device:
+          integration: joule
+    color:
+      name: Color
+      description: >-
+        Purple and blue always work. The Joule uses the other colors for its own
+        messages, so you must allow them in its settings first.
+      required: true
+      default: purple
+      selector:
+        select:
+          options:
+            - value: purple
+              label: Purple
+            - value: blue
+              label: Blue
+            - value: white
+              label: White
+            - value: green
+              label: Green
+            - value: yellow
+              label: Yellow
+            - value: orange
+              label: Orange
+            - value: red
+              label: Red
+            - value: "off"
+              label: "Off (dark)"
+    pattern:
+      name: Pattern
+      description: How the light moves.
+      default: solid
+      selector:
+        select:
+          options:
+            - value: solid
+              label: Solid
+            - value: blink
+              label: Blink
+            - value: double_blink
+              label: Double blink
+            - value: breathe
+              label: Breathe
+            - value: double_pulse
+              label: Double pulse
+    duration:
+      name: Duration
+      description: How long the light shows.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: seconds

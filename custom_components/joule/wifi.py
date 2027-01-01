@@ -33,10 +33,16 @@ ONLINE = {pb.WIFI_CONNECTING, pb.WIFI_GOT_IP}
 class SavedWifi(Questions):
     """One look at the saved networks, with or without forgetting them."""
 
-    def __init__(self, client: PatchedJouleClient, forget: bool) -> None:
-        """Initialize."""
+    def __init__(
+        self,
+        client: PatchedJouleClient,
+        forget: bool | set[str] = False,
+        background: bool = False,
+    ) -> None:
+        """Initialize. Forget nothing, everything (True), or the named networks."""
         super().__init__(client)
         self._forget = forget
+        self.background = background
         self._erased = False
 
     def _fail(self, text: str) -> JouleConnectionError:
@@ -82,10 +88,18 @@ class SavedWifi(Questions):
             "local_only": not (names or online or login),
         }
 
-    async def _forget_all(self, slots: list[Any]) -> list[Any]:
+    def _to_forget(self, slots: list[Any]) -> list[int]:
+        """Return the slots that still hold a network to forget."""
+        return [
+            i
+            for i, s in enumerate(slots)
+            if s.SSID and (self._forget is True or s.SSID in self._forget)
+        ]
+
+    async def _forget_them(self, slots: list[Any]) -> list[Any]:
         """Forget one network at a time, last slot first."""
         for _ in range(SLOTS * TRIES_PER_NETWORK):
-            saved = [i for i, s in enumerate(slots) if s.SSID]
+            saved = self._to_forget(slots)
             if not saved:
                 return slots
             self._check()
@@ -102,8 +116,8 @@ class SavedWifi(Questions):
                 await asyncio.sleep(SETTLE)
             await asyncio.sleep(PAUSE)
             slots = await self._read()
-        if any(s.SSID for s in slots):
-            raise self._fail("The Joule did not forget all its Wi-Fi networks")
+        if self._to_forget(slots):
+            raise self._fail("The Joule did not forget all the Wi-Fi networks")
         return slots
 
     async def _go_offline(self, slots: list[Any]) -> list[Any]:
@@ -123,7 +137,13 @@ class SavedWifi(Questions):
         before = await self._read()
         if not self._forget:
             return self._describe(before)
-        slots = await self._go_offline(await self._forget_all(before))
+        chosen = {before[i].SSID for i in self._to_forget(before)}
+        kept = {s.SSID for s in before if s.SSID} - chosen
+        slots = await self._forget_them(before)
+        if kept:
+            # Wi-Fi stays in use, so don't disconnect it.
+            return self._describe(slots) | {"forgotten": sorted(chosen)}
+        slots = await self._go_offline(slots)
         after = self._describe(slots)
         if after["saved_networks"]:
             raise self._fail("The Joule saved a Wi-Fi network again")

@@ -9,7 +9,6 @@ from homeassistant.components.button import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from joule_ble import CookState
 
@@ -33,12 +32,6 @@ async def async_setup_entry(
     ]
     if not is_turbo(coordinator, entry):
         buttons.append(JouleRestartButton(coordinator, entry))
-    # Older versions had a temporary "Connection check" button. Remove what is left.
-    registry = er.async_get(hass)
-    if old := registry.async_get_entity_id(
-        "button", DOMAIN, f"{entry.data['address']}_connection_check"
-    ):
-        registry.async_remove(old)
     async_add_entities(buttons)
 
 
@@ -120,7 +113,7 @@ class JoulePairButton(JouleEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Trigger pairing."""
-        await self.coordinator.async_pair()
+        await self.coordinator.async_pair_again()
 
 
 class JouleRestartButton(JouleEntity, ButtonEntity):

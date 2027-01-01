@@ -1,6 +1,9 @@
 start_cook:
   name: Start Cook
-  description: Starts heating the water bath to the target temperature with an optional cook timer.
+  description: >-
+    Starts to heat the water to the target temperature. The timer starts when
+    you confirm that the food is in. If the Joule already runs, this stops that
+    cook and starts a new one.
   fields:
     device_id:
       name: Device
@@ -31,7 +34,9 @@ start_cook:
           unit_of_measurement: "min"
     delayed_start:
       name: Delayed Start
-      description: Minutes to delay starting the circulator.
+      description: >-
+        Joule Turbo only. Minutes to wait before the start. The original Joule
+        does not have this. It then does not start.
       default: 0
       example: 0
       selector:
@@ -41,7 +46,9 @@ start_cook:
           unit_of_measurement: "min"
     holding_temperature:
       name: Holding Temperature
-      description: Temperature in Celsius to maintain after cooking completes.
+      description: >-
+        Joule Turbo only. Temperature in Celsius to hold after the cook. The
+        original Joule does not have this. It then does not start.
       default: 0
       example: 50.0
       selector:

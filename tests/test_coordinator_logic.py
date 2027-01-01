@@ -4,6 +4,7 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.helpers import device_registry as dr
 from joule_ble import CookState, JouleState
 
 from custom_components.joule.const import (
@@ -15,7 +16,7 @@ from custom_components.joule.coordinator import JouleDataUpdateCoordinator
 
 
 @pytest.mark.asyncio
-async def test_coordinator_events_and_auto_start(mock_joule_client):
+async def test_coordinator_events_and_auto_start(mock_joule_client, monkeypatch):
     """Test coordinator fires events when transitioning state and triggers auto_start."""
     hass = MagicMock()
     hass.bus.async_fire = MagicMock()
@@ -28,6 +29,10 @@ async def test_coordinator_events_and_auto_start(mock_joule_client):
 
     ble_device = MagicMock()
     ble_device.address = "AA:BB:CC:DD:EE:FF"
+
+    registry = MagicMock()
+    registry.async_get_device.return_value.id = "registry_id"  # not the entry ID
+    monkeypatch.setattr(dr, "async_get", lambda hass: registry)
 
     coord = JouleDataUpdateCoordinator(hass, entry, mock_joule_client, ble_device)
     assert coord.auto_start_timer is True
@@ -46,7 +51,7 @@ async def test_coordinator_events_and_auto_start(mock_joule_client):
     hass.bus.async_fire.assert_any_call(
         EVENT_WATER_AT_TEMPERATURE,
         {
-            "device_id": "test_entry_id",
+            "device_id": "registry_id",
             "address": "AA:BB:CC:DD:EE:FF",
             "target_temp_c": 56.0,
             "bath_temp_c": 56.0,
@@ -67,7 +72,7 @@ async def test_coordinator_events_and_auto_start(mock_joule_client):
     hass.bus.async_fire.assert_any_call(
         EVENT_COOK_COMPLETED,
         {
-            "device_id": "test_entry_id",
+            "device_id": "registry_id",
             "address": "AA:BB:CC:DD:EE:FF",
             "bath_temp_c": 56.0,
         },
@@ -85,7 +90,7 @@ async def test_coordinator_events_and_auto_start(mock_joule_client):
     hass.bus.async_fire.assert_any_call(
         EVENT_LOW_WATER,
         {
-            "device_id": "test_entry_id",
+            "device_id": "registry_id",
             "address": "AA:BB:CC:DD:EE:FF",
         },
     )

@@ -25,7 +25,6 @@ CONF_IDLE_TIMEOUT = "idle_timeout"
 CONF_AUTH_SECRET = "auth_secret"
 CONF_AUTH_TOKEN = "auth_token"
 CONF_MODEL = "model"
-CONF_HARDWARE_ID = "hardware_id"
 
 # Defaults
 DEFAULT_AUTO_START_TIMER = False

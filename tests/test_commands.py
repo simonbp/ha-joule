@@ -36,6 +36,7 @@ async def test_coordinator_commands(mock_joule_client):
         )
 
         # set_temperature
+        mock_joule_client.state.program_step = CookState.COOKING
         await coord.async_set_temperature(60.0)
         mock_joule_client.set_temperature.assert_called_once_with(60.0)
 

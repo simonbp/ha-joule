@@ -15,13 +15,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, EVENT_CALL_SERVICE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from joule_ble import (
     CookState,
     ErrorState,
     JouleClient,
-    JouleCommandError,
     JouleConnectionError,
     JouleState,
 )
@@ -38,6 +38,7 @@ from .const import (
     EVENT_LOW_WATER,
     EVENT_WATER_AT_TEMPERATURE,
 )
+from .errors import joule_errors
 from .light_show import COLORS, IDENTIFY, PATTERNS
 from .reports import REASONS, Reports
 
@@ -67,6 +68,7 @@ CAUSE_WAIT = 10.0  # seconds; then warn without a cause
 RESTART_WAIT = 60.0  # seconds for the Joule to come back after a restart
 RESTART_PAUSE = 2.0
 RETRY_INTERVAL = timedelta(seconds=30)
+AUTO_START_PAUSES = (5, 15, 30)  # seconds after each failed try
 REFUSALS_BEFORE_PAIRING = 2  # one could be a mistake
 
 _LOGGER = logging.getLogger(__name__)
@@ -130,7 +132,11 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self.reports = Reports(client, self._handle_reports)
         self._reports_failed = False
         self._error_at: float | None = None
+        self._error_wait_cancel: CALLBACK_TYPE | None = None
         self._remaining_before = False
+        self._auto_start_task: asyncio.Task[None] | None = None
+        self._timer_notice_id = f"joule_timer_{self.address.replace(':', '_')}"
+        self._timer_notice = False
 
         # Register client callback
         self._unsubscribe_client_callbacks = self.client.register_callback(
@@ -149,6 +155,14 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 self.hass, self.address, connectable=True
             )
         )
+
+    @property
+    def resting(self) -> bool:
+        """Return True after the idle disconnect.
+
+        Commands still work, but we can't tell what the Joule does now.
+        """
+        return self._was_idle_disconnected and not self.client.is_connected
 
     @property
     def is_cooking(self) -> bool:
@@ -246,17 +260,19 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         @callback
         def _async_handle_service_call(event: Any) -> None:
             data = getattr(event, "data", {})
+            if data.get("domain") != "persistent_notification":
+                return
+            service = data.get("service")
             if (
-                data.get("domain") == "persistent_notification"
-                and data.get("service") == "dismiss"
+                service == "dismiss"
                 and data.get("service_data", {}).get("notification_id")
                 == self._notification_id
-            ):
+            ) or (service == "dismiss_all" and self._notification_active):
                 _LOGGER.info(
                     "Persistent notification dismissed for Joule (%s); clearing errors on device",
                     self.address,
                 )
-                self.hass.async_create_task(self.async_clear_errors())
+                self.hass.async_create_task(self._async_clear_dismissed())
 
         self._unsubscribe_service_call = self.hass.bus.async_listen(
             EVENT_CALL_SERVICE, _async_handle_service_call
@@ -267,17 +283,22 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         )
 
         # Establish initial connection in background to stream telemetry immediately
-        async def _initial_connect() -> None:
-            try:
-                await self.async_ensure_connected()
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.info(
-                    "Initial connection to Joule (%s) deferred (device currently unavailable): %s",
-                    self.address,
-                    err,
-                )
+        self.hass.async_create_task(self._async_try_to_connect())
 
-        self.hass.async_create_task(_initial_connect())
+    async def _async_try_to_connect(self) -> None:
+        """Connect in the background. If that fails, we try again later."""
+        try:
+            await self.async_ensure_connected()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("The Joule did not connect; trying again later: %s", err)
+
+    async def _async_clear_dismissed(self) -> None:
+        """Clear the error after somebody dismissed the notice."""
+        try:
+            await self.async_clear_errors()
+        except HomeAssistantError as err:
+            _LOGGER.warning("The error was not cleared. %s", err)
+            self._notification_active = False  # show it again if it is still there
 
     async def _async_retry(self, _now: datetime) -> None:
         """Connect again if the link is lost and the Joule is in range.
@@ -295,10 +316,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             )
         ):
             return
-        try:
-            await self.async_ensure_connected()
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("The Joule did not connect; trying again later: %s", err)
+        await self._async_try_to_connect()
 
     @callback
     def _async_handle_bluetooth_event(
@@ -323,7 +341,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 "Joule (%s) advertisement detected; connecting in background",
                 self.address,
             )
-            self.hass.async_create_task(self.async_ensure_connected())
+            self.hass.async_create_task(self._async_try_to_connect())
 
         self.async_update_listeners()
 
@@ -335,6 +353,50 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         """Handle device no longer being seen by Bluetooth scanner."""
         _LOGGER.debug("Joule (%s) is no longer seen by Bluetooth scanner", self.address)
         self.async_update_listeners()
+
+    def _event_data(self) -> dict[str, Any]:
+        """Return what each event has. Device triggers look for the device ID."""
+        device = dr.async_get(self.hass).async_get_device(
+            identifiers={(DOMAIN, self.address)}
+        )
+        return {
+            "device_id": device.id if device else None,
+            "address": self.address,
+        }
+
+    @callback
+    def _start_timer_by_itself(self) -> None:
+        """Start the timer, unless we are already trying."""
+        if self._auto_start_task is None or self._auto_start_task.done():
+            self._auto_start_task = self.hass.async_create_task(
+                self._async_auto_start()
+            )
+
+    async def _async_auto_start(self) -> None:
+        """Start the timer. If that keeps failing, tell somebody."""
+        for pause in AUTO_START_PAUSES:
+            try:
+                await self.async_drop_food()
+                return
+            except HomeAssistantError as err:
+                _LOGGER.warning("The timer did not start by itself. %s", err)
+            await asyncio.sleep(pause)
+            if (
+                not self.auto_start_timer
+                or self.client.state.program_step != CookState.WAITING_FOR_FOOD
+            ):
+                return
+        self._timer_notice = True
+        name = self.entry.data.get("name", "Joule")
+        persistent_notification.async_create(
+            self.hass,
+            message=(
+                "The water is ready, but the timer did not start by itself. "
+                "Press **Food Added** to start it."
+            ),
+            title=f"{name}: timer not started",
+            notification_id=self._timer_notice_id,
+        )
 
     @callback
     def _handle_client_update(self, state: JouleState) -> None:
@@ -354,8 +416,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             self.hass.bus.async_fire(
                 EVENT_WATER_AT_TEMPERATURE,
                 {
-                    "device_id": self.entry.entry_id,
-                    "address": self.address,
+                    **self._event_data(),
                     "target_temp_c": state.target_temp_c,
                     "bath_temp_c": state.bath_temp_c,
                 },
@@ -363,7 +424,11 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             # Auto-start timer if enabled
             if self.auto_start_timer:
                 _LOGGER.info("Auto-start timer enabled; advancing cook to active timer")
-                self.hass.async_create_task(self.async_drop_food())
+                self._start_timer_by_itself()
+
+        if new_step != CookState.WAITING_FOR_FOOD and self._timer_notice:
+            self._timer_notice = False
+            persistent_notification.async_dismiss(self.hass, self._timer_notice_id)
 
         # 2. Check for Cook Completed. The original Joule stays in "cooking"
         # when its timer ends; only the time left shows it.
@@ -382,11 +447,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             )
             self.hass.bus.async_fire(
                 EVENT_COOK_COMPLETED,
-                {
-                    "device_id": self.entry.entry_id,
-                    "address": self.address,
-                    "bath_temp_c": state.bath_temp_c,
-                },
+                {**self._event_data(), "bath_temp_c": state.bath_temp_c},
             )
 
         self._remaining_before = bool(state.time_remaining_seconds)
@@ -428,7 +489,10 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             self._error_at = None
         elif self._error_at is None:
             self._error_at = time.monotonic()
-            async_call_later(self.hass, CAUSE_WAIT + 0.1, self._error_wait_over)
+            self._cancel_error_wait()
+            self._error_wait_cancel = async_call_later(
+                self.hass, CAUSE_WAIT + 0.1, self._error_wait_over
+            )
         if raw_error and self._finding_cause:
             return False
 
@@ -436,10 +500,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         changed = low_water != self._previous_low_water
         if low_water and changed:
             _LOGGER.warning("Joule (%s) low water level detected", self.address)
-            self.hass.bus.async_fire(
-                EVENT_LOW_WATER,
-                {"device_id": self.entry.entry_id, "address": self.address},
-            )
+            self.hass.bus.async_fire(EVENT_LOW_WATER, self._event_data())
         self._previous_low_water = low_water
 
         if raw_error and not self.stopped_by_button:
@@ -470,9 +531,16 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     @callback
     def _error_wait_over(self, _now: datetime) -> None:
         """Stop waiting for the cause, also when no readings arrive."""
+        self._error_wait_cancel = None
         if not self._unloaded:
             self._refresh_error()
             self.async_update_listeners()
+
+    def _cancel_error_wait(self) -> None:
+        """Cancel the timer that ends the wait for a cause."""
+        if self._error_wait_cancel is not None:
+            self._error_wait_cancel()
+            self._error_wait_cancel = None
 
     def _show_error(self, dev_name: str, err_msg: str) -> None:
         """Show the error, or replace its text."""
@@ -527,6 +595,16 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             self._idle_timer_cancel()
             self._idle_timer_cancel = None
 
+    @callback
+    def async_set_idle_timeout(self, seconds: int) -> None:
+        """Use a new idle timeout now, also if the old one already runs."""
+        if seconds == self.idle_timeout_seconds:
+            return
+        self.idle_timeout_seconds = seconds
+        self._cancel_idle_disconnect()  # the next reading starts the new one
+        if seconds <= 0:
+            self._was_idle_disconnected = False  # stay connected from now on
+
     async def async_ensure_connected(self) -> None:
         """Ensure active connection to the Joule exists before issuing commands."""
         # One connection at a time. Advertisements arrive while a connection is
@@ -575,7 +653,27 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         holding_temp_c: float = 0.0,
     ) -> None:
         """Start cooking program."""
+        with joule_errors("The cook did not start"):
+            await self._async_start_cook(
+                target_temp_c, cook_time_minutes, delayed_start_minutes, holding_temp_c
+            )
+
+    async def _async_start_cook(
+        self,
+        target_temp_c: float,
+        cook_time_minutes: int | None,
+        delayed_start_minutes: int,
+        holding_temp_c: float,
+    ) -> None:
+        """Start, or refuse what this Joule can't do."""
         await self.async_ensure_connected()
+        if not self.client.is_breville_profile and (
+            delayed_start_minutes or holding_temp_c
+        ):
+            raise HomeAssistantError(
+                "The original Joule has no delayed start and no holding temperature. "
+                "Nothing was started"
+            )
         if self.client.state.has_error or self.is_cooking:
             _LOGGER.info(
                 "Joule (%s) in step %s (error=%s); resetting circulator before starting cook",
@@ -607,30 +705,34 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     async def async_set_temperature(self, target_temp_c: float) -> None:
         """Update target temperature setpoint."""
-        await self.async_ensure_connected()
-        try:
+        with joule_errors("The target did not change"):
+            await self.async_ensure_connected()
+            if not self.client.state.is_cooking:
+                # The library would start the Joule.
+                raise HomeAssistantError("The target did not change: the Joule is off")
             await self.client.set_temperature(target_temp_c)
-        except JouleCommandError as err:
-            raise HomeAssistantError(f"Joule: {err}") from err
         self.async_set_updated_data(self.client.state)
 
     async def async_stop_cook(self) -> None:
         """Stop heating and circulating."""
-        await self.async_ensure_connected()
-        await self.client.stop_cook()
+        with joule_errors("We can't tell if the Joule stopped"):
+            await self.async_ensure_connected()
+            await self.client.stop_cook()
         self.reports.note_stop_command()
         self.async_set_updated_data(self.client.state)
 
     async def async_drop_food(self) -> None:
         """Confirm food added and transition to active timer."""
-        await self.async_ensure_connected()
-        await self.client.drop_food()
+        with joule_errors("The timer did not start"):
+            await self.async_ensure_connected()
+            await self.client.drop_food()
         self.async_set_updated_data(self.client.state)
 
     async def async_clear_errors(self) -> None:
         """Clear software error condition and reset circulator."""
-        await self.async_ensure_connected()
-        await self.client.clear_errors()
+        with joule_errors("The error was not cleared"):
+            await self.async_ensure_connected()
+            await self.client.clear_errors()
         if self._notification_active:
             self._notification_active = False
             persistent_notification.async_dismiss(self.hass, self._notification_id)
@@ -638,8 +740,9 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     async def async_identify(self) -> None:
         """Identify device."""
-        await self.async_ensure_connected()
-        await self.client.identify()
+        with joule_errors("The Joule did not identify itself"):
+            await self.async_ensure_connected()
+            await self.client.identify()
 
     async def _async_wait_for_readings(self) -> None:
         """Connect, and wait up to 10 s for the first reading."""
@@ -668,34 +771,31 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
     async def _async_light(self, *light: int) -> None:
         """Show a light, or cancel it if none is given."""
-        try:
+        with joule_errors("Joule light"):
             await self._async_wait_for_readings()
             if light:
                 await self.client.display_light(*light)
             else:
                 await self.client.cancel_light()
-        except JouleConnectionError as err:
-            raise HomeAssistantError(f"Joule light: {err}") from err
 
     async def async_saved_wifi(self, forget: bool | set[str]) -> dict[str, Any]:
         """Return the Wi-Fi networks saved in the Joule; forget all or some first."""
         try:
-            await self._async_wait_for_readings()
-            result = await self.client.saved_wifi(forget)
-        except JouleConnectionError as err:
+            with joule_errors("Joule Wi-Fi"):
+                await self._async_wait_for_readings()
+                result = await self.client.saved_wifi(forget)
+        except HomeAssistantError:
             if forget:
                 self.reports.set_wifi(None)  # we can't tell what is left
-            raise HomeAssistantError(f"Joule Wi-Fi: {err}") from err
+            raise
         self.reports.set_wifi(result)
         return result
 
     async def async_restart(self) -> None:
         """Restart the Joule, and wait until it sends readings again."""
-        try:
+        with joule_errors("Joule restart"):
             await self._async_wait_for_readings()
             await self.client.restart()
-        except JouleConnectionError as err:
-            raise HomeAssistantError(f"Joule restart: {err}") from err
         end = time.monotonic() + RESTART_WAIT
         while time.monotonic() < end:
             await asyncio.sleep(RESTART_PAUSE)
@@ -734,6 +834,12 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             return True
         return False
 
+    async def async_pair_again(self) -> None:
+        """Pair, and say so if it failed."""
+        with joule_errors("The Joule is not paired"):
+            if not await self.async_pair():
+                raise HomeAssistantError("The Joule is not paired: it gave no key")
+
     @callback
     def async_set_auto_start_timer(self, enabled: bool) -> None:
         """Update auto-start timer setting."""
@@ -746,7 +852,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             _LOGGER.info(
                 "Auto-start timer enabled while waiting for food; advancing cook to active timer"
             )
-            self.hass.async_create_task(self.async_drop_food())
+            self._start_timer_by_itself()
 
     @callback
     def async_set_target_cook_time(self, minutes: int) -> None:
@@ -756,9 +862,14 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     async def async_unload(self) -> None:
         """Clean up coordinator on integration unload."""
         self._unloaded = True
+        if self._auto_start_task:
+            self._auto_start_task.cancel()
+        if self._timer_notice:
+            persistent_notification.async_dismiss(self.hass, self._timer_notice_id)
         await self.reports.unload()
         await self.client.stop_check("unloading")
         self._cancel_idle_disconnect()
+        self._cancel_error_wait()
         if self._unsubscribe_service_call:
             self._unsubscribe_service_call()
             self._unsubscribe_service_call = None

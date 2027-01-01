@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import homeassistant.util.dt as dt_util
 import pytest
 from homeassistant.exceptions import HomeAssistantError
-from joule_ble import CookState, JouleCommandError
+from joule_ble import CookState
 from joule_ble.client import joule_pb2 as pb
 import custom_components.joule.patched_client as pc
 from custom_components.joule.last_restart import CLOCK_WRAP, LastRestart
@@ -78,7 +78,7 @@ async def test_food_early(env, mem, program):
 async def test_refused_drop_can_be_tried_again(env, mem, program):
     co, j, d = await begin(env, mem); j.step = pb.WAIT_FOR_FOOD; program["refuse_drop"] = True
     await until(lambda: co.data.program_step == CookState.WAITING_FOR_FOOD)
-    with pytest.raises(JouleCommandError):
+    with pytest.raises(HomeAssistantError, match="timer did not start"):
         await co.async_drop_food()
     assert co.data.program_step == CookState.WAITING_FOR_FOOD
     program["refuse_drop"] = False; await co.async_drop_food(); assert program["drops"] == 1

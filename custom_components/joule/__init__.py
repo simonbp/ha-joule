@@ -98,7 +98,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
     # Set up entity platforms
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        # Don't leave a connection that nobody uses.
+        hass.data[DOMAIN].pop(entry.entry_id, None)
+        await coordinator.async_unload()
+        raise
 
     # Register services
     await async_setup_services(hass)
@@ -116,11 +122,11 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
     if coordinator is None:
         return
-    coordinator.auto_start_timer = entry.options.get(
-        CONF_AUTO_START_TIMER, DEFAULT_AUTO_START_TIMER
-    )
-    coordinator.idle_timeout_seconds = entry.options.get(
-        CONF_IDLE_TIMEOUT, DEFAULT_IDLE_TIMEOUT
+    auto_start = entry.options.get(CONF_AUTO_START_TIMER, DEFAULT_AUTO_START_TIMER)
+    if auto_start != coordinator.auto_start_timer:
+        coordinator.async_set_auto_start_timer(auto_start)
+    coordinator.async_set_idle_timeout(
+        entry.options.get(CONF_IDLE_TIMEOUT, DEFAULT_IDLE_TIMEOUT)
     )
     coordinator.target_cook_time_minutes = int(
         entry.options.get(CONF_TARGET_COOK_TIME, DEFAULT_COOK_TIME_MINUTES)
@@ -131,11 +137,12 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     coordinator: JouleDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    await coordinator.async_unload()
 
+    # Entities first. If that fails, the controls must still work.
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        await coordinator.async_unload()
         await async_unload_services(hass)
 
     return unload_ok

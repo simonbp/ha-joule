@@ -146,8 +146,10 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
         )
 
     @property
-    def hvac_mode(self) -> HVACMode:
-        """Return current HVAC mode."""
+    def hvac_mode(self) -> HVACMode | None:
+        """Return current HVAC mode, or None if we can't tell."""
+        if self.coordinator.resting:
+            return None
         if self.coordinator.is_cooking:
             return HVACMode.HEAT
         return HVACMode.OFF
@@ -155,6 +157,8 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
     @property
     def hvac_action(self) -> HVACAction | None:
         """Return the current running HVAC action."""
+        if self.coordinator.resting:
+            return None
         if not self.coordinator.is_cooking:
             return HVACAction.OFF
         if self.coordinator.data and self.coordinator.data.is_heating:
@@ -164,7 +168,7 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
     @property
     def native_current_temperature(self) -> float | None:
         """Return the current bath water temperature."""
-        if self.coordinator.data:
+        if self.coordinator.data and not self.coordinator.resting:
             return self.coordinator.data.bath_temp_c
         return None
 
@@ -186,6 +190,8 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
 
         target_temp = float(temp)
         hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode == HVACMode.OFF:
+            await self.coordinator.async_stop_cook()
 
         # Compare with the target that the Joule got from us. After a restart of
         # Home Assistant that is not known, so send the new one. Send it before

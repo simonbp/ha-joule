@@ -126,7 +126,7 @@ class Reports:
         self._asking: str | None = None
         self._stop_seen = False  # we know that a cook ended
         self._stop_looks = 0
-        self._last_event: tuple[int, int, int] | None = None
+        self._last_event: tuple[int, ...] | None = None
         self.stop_is_current = False  # nothing has started since that stop
         self._stopped_by_us = False
         self.running_cook: RunningCook | None = None  # saved across restarts

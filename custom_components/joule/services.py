@@ -105,8 +105,10 @@ def _get_coordinator(
             for eid in getattr(device, "config_entries", []):
                 if eid in hass.data.get(DOMAIN, {}):
                     return hass.data[DOMAIN][eid]
+        # Never use another Joule than the one that was asked for.
+        raise HomeAssistantError("This device is not a Joule that is set up")
 
-    # Fallback to the only Joule if one exists
+    # No device given: use the only Joule, if there is one
     coordinators: dict[str, JouleDataUpdateCoordinator] = hass.data.get(DOMAIN, {})
     if len(coordinators) == 1:
         return next(iter(coordinators.values()))
@@ -144,7 +146,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_pair(call: ServiceCall) -> None:
         coord = _get_coordinator(hass, call)
-        await coord.async_pair()
+        await coord.async_pair_again()
 
     async def handle_forget_wifi(call: ServiceCall) -> ServiceResponse:
         coord = _get_coordinator(hass, call)

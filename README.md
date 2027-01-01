@@ -1,4 +1,23 @@
-# Home Assistant Joule Integration (`ha-joule`)
+# Home Assistant Joule Integration (`ha-joule`), patched copy
+
+This is a modified copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 1.0.4, which did the original work. It is not an official release. The changes were tested on one original ChefSteps Joule (firmware 123). They have not been tested on a Breville Joule Turbo.
+
+**What this copy adds or changes**
+
+- **Connection:** uses one connection at a time, recovers faster after a drop, and shows no state until fresh readings arrive.
+- **Stop reason:** sensors show why and when the last cook stopped. Error notices name the cause once the Joule reports it.
+- **Cook times:** read back from the Joule after a dropout.
+- **Stopping with the button:** shown as a normal stop, not an error. On the Joule tested, a short press did not stop it. Hold the top button for about 2 seconds.
+- **Saved Wi-Fi:** see how many networks the Joule remembers, and erase them so it is controlled only over Bluetooth (`joule.forget_wifi`). An erase cannot be undone; Wi-Fi must be set up again in the Breville app.
+- **Light:** `joule.display_light` shows a color for up to 30 seconds. Only purple and blue are allowed by default, because the Joule uses the other colors for its own status.
+- **Wear counters:** nine optional diagnostic sensors, off by default.
+
+**Known limits**
+
+- An automatic low-water stop has not been seen with this version. Do not rely on it for safety.
+- If Home Assistant restarts while the Joule holds temperature after its timer ended, a "timer finished" automation can run a second time.
+
+The rest of this page is the original description.
 
 [![HACS Custom Component](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/default)
 [![GitHub Release](https://img.shields.io/github/v/release/arcsur/ha-joule)](https://github.com/arcsur/ha-joule/releases)
@@ -118,7 +137,7 @@ action:
 ### Via HACS (Recommended)
 
 1. Open **HACS** > **Integrations** > **Custom repositories**.
-2. Add repository URL: `https://github.com/arcsur/ha-joule` with category **Integration**.
+2. Add repository URL: `https://github.com/simonbp/ha-joule` with category **Integration**.
 3. Click **Download**, then restart Home Assistant.
 
 ### Manual Installation

@@ -93,3 +93,25 @@ identify:
       selector:
         device:
           integration: joule
+
+forget_wifi:
+  name: Forget Saved Wi-Fi
+  description: >-
+    Shows the Wi-Fi networks saved in the Joule. With "Erase" on, it also
+    erases all of them, so the Joule can be controlled only over Bluetooth.
+    Turn the Joule off first.
+  fields:
+    device_id:
+      name: Device
+      description: The Joule device.
+      selector:
+        device:
+          integration: joule
+    confirm:
+      name: Erase
+      description: >-
+        Erase all saved networks. To use Wi-Fi again, you must set it up again
+        in the Breville app. When off, this action only shows what is saved.
+      default: false
+      selector:
+        boolean:

@@ -29,8 +29,10 @@ from joule_ble import (
 from joule_ble.client import joule_pb2
 from joule_ble.const import UUID_BREVILLE_SERVICE
 
+from .ask import Questions
 from .connection_check import ConnectionCheck
 from .drop_record import DropRecord
+from .wifi import SavedWifi
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,7 +56,7 @@ class PatchedJouleClient(JouleClient):
         self._watch_from: float = 0.0
         self._feed_restarted = False
         self._watchdog_task: asyncio.Task[None] | None = None
-        self.check: ConnectionCheck | None = None
+        self.check: Questions | None = None  # the check, or the Wi-Fi job
         self.record = DropRecord()
         self._got_message = False
         self._old_handles: deque[int] = deque(maxlen=16)
@@ -137,16 +139,30 @@ class PatchedJouleClient(JouleClient):
         """Return True while the connection check runs."""
         return self.check is not None and self.check.running
 
-    def start_check(self) -> None:
-        """Start the connection check. Only while the Joule is surely off."""
+    def _start_questions(self, questions: Questions) -> None:
+        """Start asking questions. Only while the Joule is surely off."""
         if self.check_running:
-            raise JouleConnectionError("The connection check is already running")
+            raise JouleConnectionError("Another check is still running")
         if self.is_breville_profile or not self.has_live_data:
             raise JouleConnectionError("No live readings from the Joule")
         if self.state.is_cooking:
             raise JouleConnectionError("The Joule is running; turn it off first")
-        self.check = ConnectionCheck(self)
-        self.check.start()
+        self.check = questions
+        questions.start()
+
+    def start_check(self) -> None:
+        """Start the connection check."""
+        self._start_questions(ConnectionCheck(self))
+
+    async def saved_wifi(self, forget: bool = False) -> dict[str, Any]:
+        """Return the saved Wi-Fi networks; forget them first if asked."""
+        job = SavedWifi(self, forget)
+        self._start_questions(job)
+        assert job.task is not None
+        await asyncio.wait([job.task])
+        if job.task.cancelled():
+            raise job._fail("Stopped early because the Joule was needed")
+        return job.task.result()
 
     async def stop_check(self, reason: str) -> None:
         """Stop the connection check, if one runs."""

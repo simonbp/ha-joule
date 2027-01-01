@@ -6,11 +6,17 @@ import logging
 
 import voluptuous as vol
 from homeassistant.const import ATTR_DEVICE_ID
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .const import (
+    ATTR_CONFIRM,
     ATTR_COOK_TIME,
     ATTR_DELAYED_START,
     ATTR_HOLDING_TEMP,
@@ -20,6 +26,7 @@ from .const import (
     MIN_TEMP_C,
     SERVICE_CLEAR_ERROR,
     SERVICE_DROP_FOOD,
+    SERVICE_FORGET_WIFI,
     SERVICE_IDENTIFY,
     SERVICE_PAIR,
     SERVICE_START_COOK,
@@ -50,6 +57,13 @@ START_COOK_SCHEMA = vol.Schema(
 DEVICE_ACTION_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_DEVICE_ID): vol.All(vol.Coerce(str)),
+    }
+)
+
+FORGET_WIFI_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_DEVICE_ID): vol.All(vol.Coerce(str)),
+        vol.Optional(ATTR_CONFIRM, default=False): bool,
     }
 )
 
@@ -115,6 +129,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         coord = _get_coordinator(hass, call)
         await coord.async_pair()
 
+    async def handle_forget_wifi(call: ServiceCall) -> ServiceResponse:
+        coord = _get_coordinator(hass, call)
+        return await coord.async_saved_wifi(forget=call.data.get(ATTR_CONFIRM) is True)
+
     hass.services.async_register(
         DOMAIN, SERVICE_START_COOK, handle_start_cook, schema=START_COOK_SCHEMA
     )
@@ -133,6 +151,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, SERVICE_PAIR, handle_pair, schema=DEVICE_ACTION_SCHEMA
     )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_FORGET_WIFI,
+        handle_forget_wifi,
+        schema=FORGET_WIFI_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
 
 
 async def async_unload_services(hass: HomeAssistant) -> None:
@@ -144,3 +169,4 @@ async def async_unload_services(hass: HomeAssistant) -> None:
         hass.services.async_remove(DOMAIN, SERVICE_CLEAR_ERROR)
         hass.services.async_remove(DOMAIN, SERVICE_IDENTIFY)
         hass.services.async_remove(DOMAIN, SERVICE_PAIR)
+        hass.services.async_remove(DOMAIN, SERVICE_FORGET_WIFI)

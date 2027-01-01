@@ -439,13 +439,25 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         await self.async_ensure_connected()
         await self.client.identify()
 
-    async def async_check_connection(self) -> None:
-        """Record why the Joule hangs up. Reads only; refuses during a cook."""
+    async def _async_wait_for_readings(self) -> None:
+        """Connect, and wait up to 10 s for the first reading."""
         await self.async_ensure_connected()
         for _ in range(20):
             if self.client.has_live_data:
                 break
             await asyncio.sleep(0.5)
+
+    async def async_saved_wifi(self, forget: bool) -> dict[str, Any]:
+        """Return the Wi-Fi networks saved in the Joule; forget them if asked."""
+        try:
+            await self._async_wait_for_readings()
+            return await self.client.saved_wifi(forget)
+        except JouleConnectionError as err:
+            raise HomeAssistantError(f"Joule Wi-Fi: {err}") from err
+
+    async def async_check_connection(self) -> None:
+        """Read what the Joule remembers. Reads only; refuses during a cook."""
+        await self._async_wait_for_readings()
         try:
             self.client.start_check()
         except JouleConnectionError as err:

@@ -27,14 +27,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
-from joule_ble import CookState, ErrorState, JouleModel
+from joule_ble import CookState, ErrorState
 
 from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
-from .entity import JouleEntity
+from .entity import JouleEntity, is_turbo
 from .reports import COOK_TIMES, STOP_OPTIONS, pb
 
 SIGNAL_MAX_AGE = 300.0  # seconds
+FINISH_MARGIN = timedelta(seconds=5)
 
 # Wear counters. Off unless you turn them on. Names say what was counted.
 COUNTERS: dict[str, int] = {
@@ -148,11 +149,7 @@ async def async_setup_entry(
     """Set up Joule sensors from a config entry."""
     coordinator: JouleDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    is_breville = (
-        coordinator.client.is_breville_profile
-        or entry.data.get("model") == JouleModel.JOULE_TURBO
-        or "turbo" in str(entry.data.get("model", "")).lower()
-    )
+    is_breville = is_turbo(coordinator, entry)
 
     descriptions = list(COMMON_SENSOR_DESCRIPTIONS)
     if is_breville:
@@ -199,7 +196,7 @@ class JouleSensor(JouleEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         """Return sensor value from coordinator telemetry."""
-        if not self.coordinator.data:
+        if not self.coordinator.data or self.coordinator.resting:
             return None
 
         state = self.coordinator.data
@@ -212,7 +209,9 @@ class JouleSensor(JouleEntity, SensorEntity):
                 return CookState.IDLE.value
             if self.coordinator.timer_done:
                 return CookState.WAITING_FOR_REMOVE_FOOD.value
-            return state.program_step.value
+            # A status that is not in the list would break this sensor.
+            step = state.program_step.value
+            return step if step in self.entity_description.options else CookState.UNKNOWN.value
         if key == "time_remaining":
             return state.time_remaining_seconds
         if key == "heater_temp":
@@ -254,6 +253,7 @@ class JouleCookFinishTimeSensor(JouleEntity, SensorEntity):
         """Initialize the timestamp sensor."""
         super().__init__(coordinator, entry)
         self._attr_unique_id = f"{entry.data['address']}_cook_finish_time"
+        self._finish: datetime | None = None
 
     @property
     def native_value(self) -> datetime | None:
@@ -264,9 +264,14 @@ class JouleCookFinishTimeSensor(JouleEntity, SensorEntity):
             and self.coordinator.data.time_remaining_seconds
             and self.coordinator.data.time_remaining_seconds > 0
         ):
-            return dt_util.utcnow() + timedelta(
+            finish = dt_util.utcnow() + timedelta(
                 seconds=self.coordinator.data.time_remaining_seconds
             )
+            # Readings arrive a little early or late. Don't follow each of them.
+            if self._finish is None or abs(finish - self._finish) > FINISH_MARGIN:
+                self._finish = finish.replace(microsecond=0)
+            return self._finish
+        self._finish = None
         return None
 
 

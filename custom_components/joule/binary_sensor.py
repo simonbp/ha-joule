@@ -97,8 +97,8 @@ class JouleBinarySensor(JouleEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is active."""
-        if not self.coordinator.data:
-            return False
+        if not self.coordinator.data or self.coordinator.resting:
+            return None
 
         key = self.entity_description.key
         if key == "low_water":

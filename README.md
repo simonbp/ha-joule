@@ -18,6 +18,10 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 - **Saved Wi-Fi:** A sensor shows how many networks the Joule has saved. `joule.forget_wifi` can erase them. Then you can control the Joule only over Bluetooth. You cannot undo this. To use Wi-Fi again, set it up in the Breville app.
 - **Light:** `joule.display_light` shows a color for the time you choose (10 seconds by default). A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Then the Joule shows its own light again.
 - **Wear counters:** There are nine diagnostic sensors. They are off by default.
+- **Failed commands:** If a command does not work, Home Assistant shows an error. A script can then act on it.
+- **Automatic timer:** If the timer does not start by itself, Home Assistant tries again. If that also fails, a notice tells you to press **Food added**.
+- **Unknown, not off:** When the Joule is off, Home Assistant disconnects after 5 minutes. You can change that time. The status then shows *unknown*, because Home Assistant cannot see the Joule. Controls still work.
+- **Device triggers:** The triggers for water ready, cook completed and low water now work.
 
 **Before you use a light**
 
@@ -134,15 +138,13 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 ## Custom Services
 
 ### `joule.start_cook`
-Starts cooking with a specific temperature, timer duration, and optional holding temp.
+Starts a cook with a temperature and a cook time. `delayed_start` and `holding_temperature` are for the Joule Turbo only and are not tested. With one of them, the original Joule does not start.
 
 ```yaml
 service: joule.start_cook
 data:
   target_temperature: 54.5
   cook_time: 90 # minutes
-  delayed_start: 0 # minutes
-  holding_temperature: 50.0 # Celsius
 ```
 
 ### `joule.drop_food`

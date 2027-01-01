@@ -521,6 +521,31 @@ async def test_one_question_at_a_time_and_quiet_log(env, mem, caplog):
     await co.async_unload(); assert not co.client.check_running
 
 
+async def test_dropout_during_a_question_then_reconnect(env, mem):
+    co, j = await start(env); await settled(co); mem["slow"] = 0.2
+    co.reports.counters_wanted.add("x"); await until(lambda: co.client.check_running)
+    await j.disconnect(); await until(lambda: not co.client.check_running); assert not co.available
+    si = MagicMock(); si.device = co.client._ble_device; si.manufacturer_data = {}
+    co._async_handle_bluetooth_event(si, None); await until(lambda: co.available); assert len(env) == 2
+    await co.async_unload(); assert not env[1].is_connected
+
+
+async def test_unload_during_a_question(env, mem):
+    co, j = await start(env); await settled(co); mem["slow"] = 0.2
+    co.reports.counters_wanted.add("x"); await until(lambda: co.client.check_running)
+    await co.async_unload(); assert not co.client.check_running and not j.is_connected
+
+
+async def test_old_check_button_is_removed(monkeypatch):
+    from custom_components.joule import button
+    reg = MagicMock(); reg.async_get_entity_id.return_value = "button.old"
+    monkeypatch.setattr(button.er, "async_get", lambda _h: reg); added = []
+    entry = MagicMock(entry_id="e", data={"address": "a"})
+    await button.async_setup_entry(MagicMock(data={"joule": {"e": MagicMock()}}), entry, added.extend)
+    assert reg.async_get_entity_id.call_args.args == ("button", "joule", "a_connection_check")
+    reg.async_remove.assert_called_once_with("button.old")
+
+
 def test_texts_cover_everything():
     from pathlib import Path
     d = json.loads((Path(rp.__file__).parent / "strings.json").read_text())["entity"]["sensor"]

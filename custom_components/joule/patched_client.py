@@ -30,7 +30,6 @@ from joule_ble.client import joule_pb2
 from joule_ble.const import UUID_BREVILLE_SERVICE
 
 from .ask import JouleInterrupted, Questions
-from .connection_check import ConnectionCheck
 from .drop_record import DropRecord
 from .light_show import CancelLight, ShowLight
 from .wifi import SavedWifi
@@ -57,7 +56,7 @@ class PatchedJouleClient(JouleClient):
         self._watch_from: float = 0.0
         self._feed_restarted = False
         self._watchdog_task: asyncio.Task[None] | None = None
-        self.check: Questions | None = None  # the check, or the Wi-Fi job
+        self.check: Questions | None = None  # what we ask now
         self.record = DropRecord()
         self._got_message = False
         self._old_handles: deque[int] = deque(maxlen=16)
@@ -143,13 +142,13 @@ class PatchedJouleClient(JouleClient):
 
     @property
     def check_running(self) -> bool:
-        """Return True while the connection check runs."""
+        """Return True while we ask questions."""
         return self.check is not None and self.check.running
 
     def _start_questions(self, questions: Questions) -> None:
         """Start asking questions. Only while the Joule is surely off."""
         if self.check_running:
-            raise JouleConnectionError("Another check is still running")
+            raise JouleConnectionError("Another request is still running")
         if self.is_breville_profile:
             raise JouleConnectionError("This works only on the original Joule")
         if not self.has_live_data:
@@ -205,10 +204,6 @@ class PatchedJouleClient(JouleClient):
         if self._state.target_temp_c is None:
             self._state.target_temp_c = target_temp_c
 
-    def start_check(self) -> None:
-        """Start the connection check."""
-        self._start_questions(ConnectionCheck(self))
-
     async def saved_wifi(
         self, forget: bool | set[str] = False, background: bool = False
     ) -> dict[str, Any]:
@@ -222,12 +217,12 @@ class PatchedJouleClient(JouleClient):
             raise job._fail(str(err)) from err
 
     async def stop_check(self, reason: str) -> None:
-        """Stop the connection check, if one runs."""
+        """Stop asking, if we ask something."""
         if self.check is not None:
             await self.check.stop(reason)
 
     def _process_stream_message(self, msg: Any) -> None:
-        """Let the connection check see its replies."""
+        """Let the open question see its reply."""
         if self.check_running:
             self.check.handle_message(msg)
         self._got_message = True

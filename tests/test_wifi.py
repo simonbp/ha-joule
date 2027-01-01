@@ -151,8 +151,6 @@ async def test_refused_while_running_blind_or_busy(env, joule):
     t = asyncio.create_task(c.saved_wifi(True)); await asyncio.sleep(0.05)
     with pytest.raises(JouleConnectionError, match="still running"):
         await c.saved_wifi(True)
-    with pytest.raises(JouleConnectionError, match="still running"):
-        c.start_check()
     await c.disconnect()
     with pytest.raises(JouleConnectionError):
         await t

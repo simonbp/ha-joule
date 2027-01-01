@@ -9,12 +9,13 @@ from homeassistant.components.button import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from joule_ble import CookState
 
 from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
-from .entity import JouleEntity, is_turbo
+from .entity import JouleEntity
 
 
 async def async_setup_entry(
@@ -30,8 +31,12 @@ async def async_setup_entry(
         JouleClearErrorButton(coordinator, entry),
         JoulePairButton(coordinator, entry),
     ]
-    if not is_turbo(coordinator, entry):
-        buttons.append(JouleConnectionCheckButton(coordinator, entry))
+    # Older versions had a temporary "Connection check" button. Remove what is left.
+    registry = er.async_get(hass)
+    if old := registry.async_get_entity_id(
+        "button", DOMAIN, f"{entry.data['address']}_connection_check"
+    ):
+        registry.async_remove(old)
     async_add_entities(buttons)
 
 
@@ -114,21 +119,3 @@ class JoulePairButton(JouleEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Trigger pairing."""
         await self.coordinator.async_pair()
-
-
-class JouleConnectionCheckButton(JouleEntity, ButtonEntity):
-    """Button to record why the Joule hangs up (temporary, read-only)."""
-
-    _attr_name = "Connection check"
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-
-    def __init__(
-        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
-    ) -> None:
-        """Initialize button."""
-        super().__init__(coordinator, entry)
-        self._attr_unique_id = f"{entry.data['address']}_connection_check"
-
-    async def async_press(self) -> None:
-        """Start the check."""
-        await self.coordinator.async_check_connection()

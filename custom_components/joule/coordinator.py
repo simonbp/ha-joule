@@ -630,15 +630,6 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self.reports.set_wifi(result)
         return result
 
-    async def async_check_connection(self) -> None:
-        """Read what the Joule remembers. Reads only; refuses during a cook."""
-        await self._async_wait_for_readings()
-        await self.client.make_room()
-        try:
-            self.client.start_check()
-        except JouleConnectionError as err:
-            raise HomeAssistantError(f"Connection check not started: {err}") from err
-
     async def async_pair(self, timeout: float = 30.0) -> None:
         """Initiate physical button pairing / key exchange with the Joule."""
         await self.async_ensure_connected()

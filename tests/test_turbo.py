@@ -41,7 +41,7 @@ async def test_no_readings_is_not_shown_as_off(turbo):
 
 async def test_clear_errors(turbo, monkeypatch):
     co, _, j = await start(turbo); co._async_wait_for_readings = lambda: asyncio.sleep(0)
-    for action in (co.async_display_light("blue", "solid", 5), co.async_cancel_light(), co.async_saved_wifi(False), co.async_check_connection()):
+    for action in (co.async_display_light("blue", "solid", 5), co.async_cancel_light(), co.async_saved_wifi(False)):
         with pytest.raises(HomeAssistantError, match="only on the original Joule"):
             await action
     await co.client.disconnect()
@@ -50,7 +50,7 @@ async def test_clear_errors(turbo, monkeypatch):
 async def test_buttons(turbo):
     co, entry, _ = await start(turbo); hass = MagicMock(data={DOMAIN: {entry.entry_id: co}}); added = []
     await button.async_setup_entry(hass, entry, added.extend)
-    assert len(added) == 4 and not any(isinstance(b, button.JouleConnectionCheckButton) for b in added)
+    assert len(added) == 4
     await co.client.disconnect()
 
 

@@ -712,6 +712,11 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     ) -> None:
         """Start, or refuse what this Joule can't do."""
         await self.async_ensure_connected()
+        if delayed_start_minutes and not self.client.is_breville_profile:
+            raise HomeAssistantError(
+                "The cook did not start. An original Joule can't wait: it heats "
+                "at once. Start it when you want it to heat"
+            )
         await self._async_check_target(target_temp_c)
         if holding_temp_c:
             if holding_temp_c < MIN_TEMP_C:
@@ -737,11 +742,10 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             cook_time_sec = cook_time_minutes * 60
         else:
             cook_time_sec = self.target_cook_time_minutes * 60
-        delayed_start_sec = delayed_start_minutes * 60
         await self.client.start_cook(
             target_temp_c=target_temp_c,
             cook_time_seconds=cook_time_sec,
-            delayed_start_seconds=delayed_start_sec,
+            delayed_start_seconds=delayed_start_minutes * 60,
             holding_temp_c=holding_temp_c,
         )
         self.async_set_updated_data(self.client.state)

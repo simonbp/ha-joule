@@ -35,8 +35,8 @@ start_cook:
     delayed_start:
       name: Delayed Start
       description: >-
-        Minutes to wait before the start. Not tested: we don't know yet if a
-        Joule waits. It can start to heat at once, so stay with it.
+        Minutes to wait before the start. An original Joule can't wait, so the
+        action refuses this. Not tested on a Joule Turbo.
       default: 0
       example: 0
       selector:

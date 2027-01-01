@@ -181,17 +181,36 @@ async def test_air_pressure(env, mem, monkeypatch):
 
 # --- holding temperature and delayed start -----------------------------------
 
-async def test_a_start_carries_the_delay_and_the_holding_temperature(env, mem, program):
+async def test_a_start_carries_the_holding_temperature(env, mem, program):
     co, j = await start(env)
-    await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90, delayed_start_minutes=2, holding_temp_c=55.0)
+    await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90, holding_temp_c=55.0)
     p = program["starts"][-1]
-    assert (p.delayedStart, round(p.holdingTemperature, 1), p.cookTime, p.programType) == (120, 55.0, 5400, pb.AUTOMATIC)
+    assert (round(p.holdingTemperature, 1), p.cookTime, p.programType) == (55.0, 5400, pb.AUTOMATIC)
     await co.async_stop_cook(); await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90)
     p = program["starts"][-1]; assert not p.HasField("delayedStart") and not p.HasField("holdingTemperature")
     await co.async_unload()
 
 
-@pytest.mark.parametrize("extra", [{"delayed_start_minutes": 2}, {"holding_temp_c": 55.0}])
+async def heating(co):
+    await until(lambda: co.is_cooking)
+    await asyncio.sleep(0.1)  # some readings
+
+
+async def test_the_original_joule_refuses_to_wait(env, mem, program):
+    co, j = await start(env)
+    with pytest.raises(HomeAssistantError, match="can't wait"):
+        await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90, delayed_start_minutes=2)
+    assert not program["starts"] and not co.is_cooking; await co.async_unload()
+
+
+async def test_delay_does_not_stop_a_running_cook(env, mem, program):
+    co, j = await start(env); await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90); await heating(co)
+    with pytest.raises(HomeAssistantError, match="can't wait"):
+        await co.async_start_cook(target_temp_c=50.0, cook_time_minutes=90, delayed_start_minutes=2)
+    assert len(program["starts"]) == 1 and co.is_cooking; await co.async_unload()
+
+
+@pytest.mark.parametrize("extra", [{"holding_temp_c": 55.0}])
 async def test_a_refused_program_is_not_started_without_them(env, mem, program, extra):
     program["refuse"] = pb.CS_ERROR_INVALID_PARAM; co, j = await start(env)
     with pytest.raises(HomeAssistantError, match="did not start"):

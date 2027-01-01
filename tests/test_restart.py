@@ -7,12 +7,12 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from joule_ble import CookState
 from joule_ble.client import joule_pb2 as pb
-import custom_components.joule.ask as ask
+import joule_ble.requests as requests
 import custom_components.joule.coordinator as coo
-import custom_components.joule.restart as rs
+import joule_ble.restart as rs
 from custom_components.joule.climate import JouleClimate, JouleTargetData, _saved_cook
 from custom_components.joule.reports import RunningCook
-from tests.test_local_patch import FakeJoule, env  # noqa: F401
+from tests.test_connection import FakeJoule, env  # noqa: F401
 from tests.test_reports import mem, settled, start, until  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
 
@@ -64,7 +64,7 @@ async def test_cook_time_survives_a_restart(env, mem, updates):
     await until(lambda: co.data.program_step == CookState.WAITING_FOR_FOOD)
     await co.async_drop_food()
     assert updates[-1].cookTime == 5400 and round(updates[-1].setPoint, 1) == 46.1
-    assert co.client.waiting_cook_time == 0
+    assert co.client.pending_cook_time_seconds == 0
     await co.async_unload()
 
 
@@ -78,7 +78,7 @@ async def test_saved_cook_time_is_not_used(env, mem, updates, why):
     co, j = await start(env); j.step = pb.UNKNOWN if why == "stopped" else pb.COOK
     await dial(co, saved); await until(lambda: co.reports.running_cook is None)
     await asyncio.sleep(0.1)
-    assert co.client.waiting_cook_time == 0 and not updates
+    assert co.client.pending_cook_time_seconds == 0 and not updates
     assert co.data.program_step != CookState.WAITING_FOR_FOOD
     await co.async_unload()
 
@@ -102,7 +102,7 @@ def test_damaged_data_is_ignored():
 @pytest.fixture
 def power(monkeypatch):
     """Let the fake Joule answer a restart request, or misbehave."""
-    monkeypatch.setattr(ask, "ASK_TIMEOUT", 0.15); monkeypatch.setattr(rs, "HANG_UP_TIME", 0.4)
+    monkeypatch.setattr(requests, "REQUEST_TIMEOUT", 0.15); monkeypatch.setattr(rs, "DISCONNECT_TIMEOUT", 0.4)
     monkeypatch.setattr(coo, "RESTART_PAUSE", 0.05); monkeypatch.setattr(coo, "RESTART_WAIT", 1.5)
     m = {"how": "good", "asked": 0}; old = FakeJoule.write_gatt_char
 
@@ -128,7 +128,7 @@ def power(monkeypatch):
 async def test_restart_and_back(env, mem, power, caplog):
     co, j = await start(env); await settled(co); await co.async_restart()
     assert power["asked"] == 1 and len(env) == 2 and not j.is_connected and co.available
-    assert "link lost" not in caplog.text  # it was expected
+    assert "connection lost" not in caplog.text  # it was expected
     await co.async_unload()
 
 
@@ -140,7 +140,7 @@ async def test_restart_is_refused_during_a_cook(env, mem, power):
     await co.async_unload()
 
 
-@pytest.mark.parametrize("how,text", [("silent", "no answer"), ("refuse", "refused"), ("stays", "it did not"), ("drop", "can't tell")])
+@pytest.mark.parametrize("how,text", [("silent", "no answer"), ("refuse", "refused"), ("stays", "it did not"), ("drop", "Can't tell")])
 async def test_restart_never_claims_success(env, mem, power, how, text):
     co, j = await start(env); await settled(co); power["how"] = how
     with pytest.raises(HomeAssistantError, match=text):

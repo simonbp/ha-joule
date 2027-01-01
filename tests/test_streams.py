@@ -10,9 +10,8 @@ import joule_ble.client as lib
 from joule_ble import JouleConnectionError
 from joule_ble.client import joule_pb2 as pb
 from joule_ble.models import JouleAuthData
-import custom_components.joule.drop_record as dr
-import custom_components.joule.patched_client as pc
-from tests.test_local_patch import FakeJoule
+import joule_ble.connection_log as cl
+from tests.test_connection import FakeJoule
 
 LOGIN_LIMIT = 1.2
 
@@ -76,11 +75,11 @@ class StrictJoule(FakeJoule):
 def dev(monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     d = Device()
-    for k, v in dict(FEED_RESTART_AFTER=0.3, FEED_DROP_AFTER=0.9, FEED_STALE_AFTER=1.0,
-                     FEED_CHECK_INTERVAL=0.03, FEED_WAIT_FOR_POINT=0.3).items():
-        monkeypatch.setattr(pc, k, v)
-    for k, v in dict(TICK=0.02, FREEZE_OVER=0.1).items():
-        monkeypatch.setattr(dr, k, v)
+    for k, v in dict(CHEFSTEPS_FEED_RESTART_AFTER=0.3, CHEFSTEPS_FEED_DROP_AFTER=0.9, CHEFSTEPS_FEED_STALE_AFTER=1.0,
+                     CHEFSTEPS_FEED_CHECK_INTERVAL=0.03, CHEFSTEPS_FEED_WAIT=0.3).items():
+        monkeypatch.setattr(lib, k, v)
+    for k, v in dict(CHECK_INTERVAL=0.02, FREEZE_TIME=0.1).items():
+        monkeypatch.setattr(cl, k, v)
 
     async def establish(_cls, _dev, _name, disconnected_callback=None, **_kw):
         return StrictJoule(disconnected_callback, d)
@@ -94,7 +93,7 @@ def dev(monkeypatch, caplog):
     return d
 
 
-def make(cls=pc.PatchedJouleClient):
+def make(cls=lib.JouleClient):
     return cls(BLEDevice("AA:BB:CC:DD:EE:FF", "Joule", None), auth_data=JouleAuthData(secret_key=b"SECRETKEY1"))
 
 
@@ -105,14 +104,7 @@ async def drop_and_return(c, d):
     await c.connect()
 
 
-async def test_library_alone_has_the_second_drop(dev):
-    """Control: without the patch, the fake shows the fault we saw for real."""
-    c = make(lib.JouleClient); await drop_and_return(c, dev); await asyncio.sleep(LOGIN_LIMIT)
-    assert not dev.links[1].logged_in and not c.is_connected
-    await c.disconnect()
-
-
-async def test_patch_logs_in_after_a_quick_reconnect(dev):
+async def test_logs_in_after_a_quick_reconnect(dev):
     c = make(); await drop_and_return(c, dev); first = dev.log[0][0]
     await asyncio.sleep(LOGIN_LIMIT + 0.2)
     assert dev.links[1].logged_in and c.is_connected and len(dev.links) == 2
@@ -122,12 +114,12 @@ async def test_patch_logs_in_after_a_quick_reconnect(dev):
 
 
 async def test_old_feed_does_not_count_as_live(dev):
-    c = make(); c._old_handles.append(77)
+    c = make(); c._old_stream_handles.append(77)
     m = pb.StreamMessage(); m.handle = 77; m.circulatorDataPoint.feedId = 5
     c._process_stream_message(m)
-    assert c._last_point is None and c.latest_feed_id == 0
+    assert c._last_data_point_at is None and c.latest_feed_id == 0
     m.handle = c._stream_handle; c._process_stream_message(m)
-    assert c._last_point is not None and c.latest_feed_id == 5
+    assert c._last_data_point_at is not None and c.latest_feed_id == 5
 
 
 async def test_one_lost_login_is_retried(dev):
@@ -142,7 +134,7 @@ async def test_no_answer_to_login_gives_up_fast_and_says_so(dev):
     with pytest.raises(JouleConnectionError, match="did not answer the login"):
         await c.connect()
     assert time.monotonic() - t < LOGIN_LIMIT and not c.is_connected and not c.has_live_data
-    assert c._watchdog_task is None and not c.record.running
+    assert c._feed_watch_task is None and not c._connection_log.running
     dev.ignore_logins = 0; await c.connect(); await asyncio.sleep(0.1)
     assert c.has_live_data
     await c.disconnect()
@@ -165,10 +157,10 @@ async def test_frozen_feed_gets_a_new_stream(dev):
 async def test_old_link_closing_late_is_ignored(dev):
     c = make(); await c.connect(); await asyncio.sleep(0.1)
     c._handle_disconnect(MagicMock())
-    assert c.state.connected and c._watchdog_task and not c._watchdog_task.done() and c.record.running
+    assert c.state.connected and c._feed_watch_task and not c._feed_watch_task.done() and c._connection_log.running
     assert c._keepalive_task and not c._keepalive_task.done()
     await dev.links[0].disconnect()
-    assert not c.state.connected and not c.record.running
+    assert not c.state.connected and not c._connection_log.running
     await c.disconnect()
 
 
@@ -176,8 +168,8 @@ async def test_record_blames_a_freeze(dev, caplog):
     c = make(); await c.connect(); await asyncio.sleep(0.1)
     time.sleep(0.5)  # Home Assistant stuck, as on the real system
     await dev.links[0].disconnect()
-    line = [r.getMessage() for r in caplog.records if "Joule link lost" in r.getMessage()]
-    assert len(line) == 1 and "yes, 0.5 s" in line[0] and "WAS FROZEN" in line[0]
+    line = [r.getMessage() for r in caplog.records if "Joule connection lost" in r.getMessage()]
+    assert len(line) == 1 and "yes, 0.5 s" in line[0] and "WAS STUCK" in line[0]
     assert "SECRETKEY1" not in line[0] and b"SECRETKEY1".hex() not in line[0]
     await c.disconnect()
 
@@ -185,16 +177,16 @@ async def test_record_blames_a_freeze(dev, caplog):
 async def test_record_without_a_freeze_and_planned_hangup(dev, caplog):
     c = make(); await c.connect(); await asyncio.sleep(0.15)
     await dev.links[0].disconnect()
-    line = [r.getMessage() for r in caplog.records if "Joule link lost" in r.getMessage()]
+    line = [r.getMessage() for r in caplog.records if "Joule connection lost" in r.getMessage()]
     assert len(line) == 1 and ": no. Oldest" in line[0]
     await c.connect(); await asyncio.sleep(0.05); await c.disconnect()
-    assert sum("Joule link lost" in r.getMessage() for r in caplog.records) == 1
+    assert sum("Joule connection lost" in r.getMessage() for r in caplog.records) == 1
 
 
 async def test_empty_read_is_not_an_unread_message(dev):
     c = make(); await c.connect(); await asyncio.sleep(0.1)
     dev.feed_handle = None; await asyncio.sleep(0.05)
-    c.record.note_alert(); await c._read_chefsteps_stream()
-    assert c.record._unread_since is None
-    assert c.record._events[-1][1] == "read (empty)"
+    c._connection_log.note_alert(); await c._read_chefsteps_stream()
+    assert c._connection_log._unread_since is None
+    assert c._connection_log._events[-1][1] == "read (empty)"
     await c.disconnect()

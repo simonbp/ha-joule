@@ -39,9 +39,8 @@ async def async_get_config_entry_diagnostics(
         "turbo": is_turbo(coordinator, entry),
         "paired_with_key": bool(entry.data.get("auth_key")),
         "connected": bool(client.is_connected),
-        "readings_ever_received": client.readings_received > 0,
-        "readings_received": client.readings_received,
-        "messages_on_this_connection": client.record.summary(),
+        "readings_ever_received": state.bath_temp_c is not None,
+        "messages_on_this_connection": client.connection_events,
         "last_readings": {
             name: str(getattr(state, name)) for name in READINGS if hasattr(state, name)
         },

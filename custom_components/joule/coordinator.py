@@ -19,6 +19,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from joule_ble import (
+    LIGHT_COLORS,
+    LIGHT_PATTERNS,
     CookState,
     ErrorState,
     JouleClient,
@@ -51,7 +53,6 @@ from .const import (
     NO_PRESSURE_SENSOR,
 )
 from .errors import joule_errors
-from .light_show import COLORS, IDENTIFY, PATTERNS
 from .reports import REASONS, Reports
 
 # What to do about each fault. Short sentences, one instruction each.
@@ -660,7 +661,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         """Schedule a clean BLE disconnect after idle timeout."""
         if self._idle_timer_cancel is not None:
             return
-        if self.idle_timeout_seconds <= 0 or self.client.check_running:
+        if self.idle_timeout_seconds <= 0 or self.client.requests_running:
             return
         if not self.client.is_connected:
             return
@@ -668,7 +669,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         @callback
         def _execute_disconnect(_now: datetime) -> None:
             self._idle_timer_cancel = None
-            if self.client.check_running:
+            if self.client.requests_running:
                 return
             if not self.client.state.is_cooking and self.client.is_connected:
                 _LOGGER.debug(
@@ -861,13 +862,15 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         if self.client.is_breville_profile:
             await self.async_identify()
             return
-        await self._async_light(*IDENTIFY)
+        await self.async_display_light("white", "double_blink", 7.5)
 
     async def async_display_light(
         self, color: str, pattern: str, seconds: float
     ) -> None:
         """Show a color for a short time."""
-        await self._async_light(COLORS[color], PATTERNS[pattern], int(seconds * 1000))
+        await self._async_light(
+            LIGHT_COLORS[color], LIGHT_PATTERNS[pattern], int(seconds * 1000)
+        )
 
     async def async_cancel_light(self) -> None:
         """End the light from async_display_light now."""
@@ -878,7 +881,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         with joule_errors("Joule light"):
             await self._async_wait_for_readings()
             if light:
-                await self.client.display_light(*light)
+                await self.client.show_light(*light)
             else:
                 await self.client.cancel_light()
 
@@ -887,7 +890,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         try:
             with joule_errors("Joule Wi-Fi"):
                 await self._async_wait_for_readings()
-                result = await self.client.saved_wifi(forget)
+                result = await self.client.get_saved_wifi(forget)
         except HomeAssistantError:
             if forget:
                 self.reports.set_wifi(None)  # nobody can tell what is left
@@ -1024,7 +1027,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         if self._timer_notice:
             persistent_notification.async_dismiss(self.hass, self._timer_notice_id)
         await self.reports.unload()
-        await self.client.stop_check("unloading")
+        await self.client.stop_requests("unloading")
         self._cancel_idle_disconnect()
         self._cancel_error_wait()
         if self._unsubscribe_service_call:

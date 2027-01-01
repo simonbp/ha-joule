@@ -9,16 +9,18 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from joule_ble.client import joule_pb2 as pb
-import custom_components.joule.ask as ask
+import joule_ble.client as jc
+import joule_ble.requests as requests
 import custom_components.joule.coordinator as coo
 import custom_components.joule.reports as rp
 import custom_components.joule.sensor as se
-import custom_components.joule.wifi as wf
+import joule_ble.wifi as wf
 from custom_components.joule.button import JouleIdentifyButton
 from custom_components.joule.climate import JouleClimate
 from custom_components.joule.config_flow import JouleOptionsFlowHandler
-from custom_components.joule.light_show import COLORS, MAX_SECONDS
-from tests.test_local_patch import FakeJoule, coord, env, make, ready  # noqa: F401
+from custom_components.joule.const import MAX_LIGHT_SECONDS as MAX_SECONDS
+from joule_ble import LIGHT_COLORS as COLORS
+from tests.test_connection import FakeJoule, coord, env, make, ready  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
 
 NEW = {"listRecentEventsRequest", "getCookEventsRequest", "getUsageDataRequest", "displayLedRequest",
@@ -29,8 +31,9 @@ CLOCK = 25_000_000  # milliseconds since it got power, as read on 2027-01-01
 @pytest.fixture
 def mem(monkeypatch, wifi_joule):
     for k, v in dict(SETTLE=0.05, STOP_DELAY=0.03, STOP_SECOND_LOOK=0.1, COOK_DELAY=0.03, RETRY=0.05,
-                     AFTER_INTERRUPTION=0.05, COUNTERS_TIMEOUT=0.5).items():
+                     AFTER_INTERRUPTION=0.05).items():
         monkeypatch.setattr(rp, k, v)
+    monkeypatch.setattr(jc, "CHEFSTEPS_USAGE_DATA_TIMEOUT", 0.5)
     m = {"event": None, "late": 0, "cook": None, "silent": set(), "sent": [], "led": [], "light": None, "clock": True,
          "t0": time.monotonic(), "counters": 34, "slow": 0.0, "left": None, "wifi": wifi_joule}
     m["now"] = lambda: int(CLOCK + (time.monotonic() - m["t0"]) * 1000) % 2**32
@@ -118,7 +121,7 @@ def ago(when):
 
 
 async def settled(co):
-    await until(lambda: co.reports.wifi is not None and not co.client.check_running)
+    await until(lambda: co.reports.wifi is not None and not co.client.requests_running)
 
 
 async def cook_then(co, j, mem, event, step=pb.UNKNOWN):
@@ -335,7 +338,7 @@ async def test_silent_joule_still_warns(env, mem, monkeypatch):
 
 async def test_clock_wraps_after_49_days(env, mem):
     co, j = await start(env); await settled(co); c = co.client
-    c.joule_clock, c.joule_clock_at = 1000, time.monotonic()
+    c._clock_ms, c._last_data_point_at = 1000, time.monotonic()
     assert abs(co.reports._age(2**32 - 2000) - 3) < 0.5 and co.reports._age(1500) < 0.5 and co.reports._age(0) is None
     await co.async_unload()
 
@@ -428,7 +431,7 @@ async def test_light(env, mem):
     await JouleIdentifyButton(co, co.entry).async_press(); assert mem["led"][-1][0] == pb.LED_COLOR_WHITE
     await co.async_display_light("blue", "solid", MAX_SECONDS); assert mem["led"][-1][2] == MAX_SECONDS * 1000
     assert co.has_error; n = len(mem["led"])  # the light never hides the fault in Home Assistant
-    j.error = pb.NO_ERROR; await until(lambda: not co.has_error); co.client._last_point = None; j.feeding = False
+    j.error = pb.NO_ERROR; await until(lambda: not co.has_error); co.client._last_data_point_at = None; j.feeding = False
     co._async_wait_for_readings = MagicMock(side_effect=lambda: asyncio.sleep(0))
     with pytest.raises(HomeAssistantError, match="No live readings"):
         await co.async_display_light("blue", "solid", 5)
@@ -460,7 +463,7 @@ async def test_start_and_stop_during_a_light(env, mem):
 async def test_light_that_is_not_ours(env, mem):
     """It can't be cancelled, and the error must say that the light does not show."""
     co, j = await start(env); await settled(co); mem["light"] = ("led", time.monotonic() + 60)
-    with pytest.raises(HomeAssistantError, match="cannot cancel"):
+    with pytest.raises(HomeAssistantError, match="cannot end early"):
         await co.async_display_light("blue", "solid", 5)
     assert mem["led"] == []; await co.async_unload()
 
@@ -468,7 +471,7 @@ async def test_light_that_is_not_ours(env, mem):
 @pytest.mark.parametrize("how,text", [("lost", "did not show"), ("old", "does not support"), ("refused", "code 15"), ("mute", "no answer")])
 async def test_light_that_does_not_show(env, mem, monkeypatch, how, text):
     """Silence means "accepted", so a lost message must not look like success."""
-    co, j = await start(env); await settled(co); monkeypatch.setattr(ask, "ASK_TIMEOUT", 0.3); write = FakeJoule.write_gatt_char
+    co, j = await start(env); await settled(co); monkeypatch.setattr(requests, "REQUEST_TIMEOUT", 0.3); write = FakeJoule.write_gatt_char
 
     async def bad(self, ch, payload, response=True):
         q = pb.StreamMessage(); q.ParseFromString(bytes(payload))
@@ -484,7 +487,7 @@ async def test_light_that_does_not_show(env, mem, monkeypatch, how, text):
     monkeypatch.setattr(FakeJoule, "write_gatt_char", bad)
     with pytest.raises(HomeAssistantError, match=text):
         await co.async_display_light("blue", "solid", 5)
-    assert not co.client.check_running; await co.async_unload()
+    assert not co.client.requests_running; await co.async_unload()
 
 
 # --- giving way ------------------------------------------------------------
@@ -492,7 +495,7 @@ async def test_light_that_does_not_show(env, mem, monkeypatch, how, text):
 @pytest.mark.parametrize("cmd", ["start", "stop"])
 async def test_commands_come_first(env, mem, cmd):
     co, j = await start(env); await settled(co); mem["slow"] = 0.2
-    co.reports.counters_wanted.add("x"); await until(lambda: co.client.check_running)
+    co.reports.counters_wanted.add("x"); await until(lambda: co.client.requests_running)
     t = time.monotonic(); await (co.async_start_cook(46.1) if cmd == "start" else co.async_stop_cook())
     assert time.monotonic() - t < 0.5 and j.commands[-1][1] is True
     await co.async_unload()
@@ -500,7 +503,7 @@ async def test_commands_come_first(env, mem, cmd):
 
 async def test_a_person_comes_before_background_reading(env, mem):
     co, j = await start(env); await settled(co); mem["slow"] = 0.1
-    co.reports.counters_wanted.add("x"); await until(lambda: co.client.check_running)
+    co.reports.counters_wanted.add("x"); await until(lambda: co.client.requests_running)
     await co.async_display_light("blue", "solid", 3); assert mem["led"]
     await until(lambda: co.reports.counters)  # and the reading is done later
     await co.async_unload()
@@ -508,7 +511,7 @@ async def test_a_person_comes_before_background_reading(env, mem):
 
 async def test_stop_works_during_a_cook_time_reading(env, mem):
     co, j = await start(env); await settled(co); mem["silent"].add("getCookEventsRequest")
-    j.step = pb.PRE_HEAT; await until(lambda: co.client.check_running)
+    j.step = pb.PRE_HEAT; await until(lambda: co.client.requests_running)
     await co.async_stop_cook(); await until(lambda: not co.is_cooking)
     assert j.commands[-1] == ("stopCirculatorRequest", True)
     await co.async_unload()
@@ -519,13 +522,13 @@ async def test_one_question_at_a_time_and_quiet_log(env, mem, caplog):
     await until(lambda: co.reports.counters and co.reports.wifi)
     assert mem["wifi"]["most"] == 1
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "custom_components" in r.name]
-    await co.async_unload(); assert not co.client.check_running
+    await co.async_unload(); assert not co.client.requests_running
 
 
 async def test_dropout_during_a_question_then_reconnect(env, mem):
     co, j = await start(env); await settled(co); mem["slow"] = 0.2
-    co.reports.counters_wanted.add("x"); await until(lambda: co.client.check_running)
-    await j.disconnect(); await until(lambda: not co.client.check_running); assert not co.available
+    co.reports.counters_wanted.add("x"); await until(lambda: co.client.requests_running)
+    await j.disconnect(); await until(lambda: not co.client.requests_running); assert not co.available
     si = MagicMock(); si.device = co.client._ble_device; si.manufacturer_data = {}
     co._async_handle_bluetooth_event(si, None); await until(lambda: co.available); assert len(env) == 2
     await co.async_unload(); assert not env[1].is_connected
@@ -533,8 +536,8 @@ async def test_dropout_during_a_question_then_reconnect(env, mem):
 
 async def test_unload_during_a_question(env, mem):
     co, j = await start(env); await settled(co); mem["slow"] = 0.2
-    co.reports.counters_wanted.add("x"); await until(lambda: co.client.check_running)
-    await co.async_unload(); assert not co.client.check_running and not j.is_connected
+    co.reports.counters_wanted.add("x"); await until(lambda: co.client.requests_running)
+    await co.async_unload(); assert not co.client.requests_running and not j.is_connected
 
 
 def test_overheating_notice_warns_that_it_can_start_again():

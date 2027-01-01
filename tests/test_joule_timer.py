@@ -8,10 +8,10 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from joule_ble import CookState
 from joule_ble.client import joule_pb2 as pb
-import custom_components.joule.patched_client as pc
+import joule_ble.client as jc
 from custom_components.joule.last_restart import CLOCK_WRAP, LastRestart
 from custom_components.joule.sensor import JouleLastRestartSensor
-from tests.test_local_patch import FakeJoule, env, ready  # noqa: F401
+from tests.test_connection import FakeJoule, env, ready  # noqa: F401
 from tests.test_reports import mem, start, until  # noqa: F401
 from tests.test_restart import Saved, dial  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
@@ -89,7 +89,7 @@ async def test_old_way_if_the_joule_refuses_the_cook_time(env, mem, program, cap
     program["refuse"] = pb.CS_ERROR_TIMEOUT
     co, j, d = await begin(env, mem)
     assert [s.programType for s in program["starts"]] == [pb.AUTOMATIC, pb.MANUAL]
-    assert not program["starts"][-1].cookTime and "refused to keep the cook time" in caplog.text
+    assert not program["starts"][-1].cookTime and "refused the cook time" in caplog.text
     j.step = pb.COOK; await until(lambda: co.data.program_step == CookState.WAITING_FOR_FOOD)
     await co.async_drop_food()
     assert program["updates"][-1].cookTime == 5400 and not program["drops"]
@@ -134,10 +134,10 @@ async def test_new_target_keeps_the_timer(env, mem, program):
 
 
 async def test_old_cook_time_is_forgotten_when_off(env, mem, program, monkeypatch):
-    monkeypatch.setattr(pc, "LATE_READING", 0.1)
+    monkeypatch.setattr(jc, "CHEFSTEPS_START_SETTLE_TIME", 0.1)
     co, j, d = await begin(env, mem); j.step = pb.UNKNOWN  # top button
-    await until(lambda: co.client.waiting_cook_time == 0)
-    assert co.data.cook_time_seconds is None and not co.client.timer_in_joule
+    await until(lambda: co.client.pending_cook_time_seconds == 0)
+    assert co.data.cook_time_seconds is None and not co.client.joule_has_cook_time
     j.step = pb.COOK; await asyncio.sleep(0.1)  # somebody else starts one
     assert co.data.program_step == CookState.COOKING
     await co.async_unload()
@@ -184,7 +184,7 @@ async def test_refused_key_is_counted(env, result, count, monkeypatch):
 
     async def send(msg, **kw):
         if result is None:
-            raise pc.JouleTimeoutError("silent")
+            raise jc.JouleTimeoutError("silent")
         r = pb.StreamMessage(); r.submitKeyReply.result = result; return r
 
     monkeypatch.setattr(c, "_send_message", send)
@@ -199,7 +199,7 @@ async def test_refused_key_is_counted(env, result, count, monkeypatch):
 async def test_pair_prompt_after_two_refusals(env, mem):
     co, j = await start(env); reauth = co.entry.async_start_reauth = MagicMock()
     for refusals in (0, 1, 2):
-        co.client.login_refusals = refusals; await co.client._client.disconnect()
+        co.client._login_refusals = refusals; await co.client._client.disconnect()
         await co.async_ensure_connected()
         assert reauth.called == (refusals == 2)
     await co.async_unload()

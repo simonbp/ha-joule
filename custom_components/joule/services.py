@@ -14,6 +14,7 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from joule_ble import LIGHT_COLORS, LIGHT_PATTERNS
 
 from .const import (
     ATTR_COLOR,
@@ -24,7 +25,9 @@ from .const import (
     ATTR_HOLDING_TEMP,
     ATTR_PATTERN,
     ATTR_TARGET_TEMP,
+    DEFAULT_LIGHT_SECONDS,
     DOMAIN,
+    MAX_LIGHT_SECONDS,
     MAX_TEMP_C,
     MIN_TEMP_C,
     SERVICE_CANCEL_LIGHT,
@@ -38,7 +41,6 @@ from .const import (
     SERVICE_STOP_COOK,
 )
 from .coordinator import JouleDataUpdateCoordinator
-from .light_show import COLORS, DEFAULT_SECONDS, MAX_SECONDS, PATTERNS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,10 +78,10 @@ FORGET_WIFI_SCHEMA = vol.Schema(
 DISPLAY_LIGHT_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_DEVICE_ID): vol.All(vol.Coerce(str)),
-        vol.Required(ATTR_COLOR): vol.In(list(COLORS)),
-        vol.Optional(ATTR_PATTERN, default="solid"): vol.In(list(PATTERNS)),
-        vol.Optional(ATTR_DURATION, default=DEFAULT_SECONDS): vol.All(
-            vol.Coerce(float), vol.Range(min=1, max=MAX_SECONDS)
+        vol.Required(ATTR_COLOR): vol.In(list(LIGHT_COLORS)),
+        vol.Optional(ATTR_PATTERN, default="solid"): vol.In(list(LIGHT_PATTERNS)),
+        vol.Optional(ATTR_DURATION, default=DEFAULT_LIGHT_SECONDS): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=MAX_LIGHT_SECONDS)
         ),
     }
 )

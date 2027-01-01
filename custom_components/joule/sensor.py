@@ -454,7 +454,7 @@ class JoulePressureSensor(JouleEntity, SensorEntity):
     def native_value(self) -> float | None:
         """Return the pressure, or None while there are no live readings."""
         client = self.coordinator.client
-        return client.air_pressure if client.has_live_data else None
+        return client.state.air_pressure_hpa if client.has_live_data else None
 
 
 class JouleCookTimeSensor(JouleReportSensor):

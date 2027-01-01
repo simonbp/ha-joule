@@ -46,7 +46,7 @@ The rest of this page is the original description.
 [![GitHub Release](https://img.shields.io/github/v/release/arcsur/ha-joule)](https://github.com/arcsur/ha-joule/releases)
 [![License](https://img.shields.io/github/license/arcsur/ha-joule)](LICENSE)
 
-Complete Home Assistant integration for **ChefSteps** and **Breville Joule** sous vide immersion circulators over local Bluetooth Low Energy (BLE), powered by [`joule-ble`](https://github.com/arcsur/joule-ble).
+Complete Home Assistant integration for **ChefSteps** and **Breville Joule** sous vide immersion circulators over local Bluetooth Low Energy (BLE), powered by a [changed copy](https://github.com/simonbp/joule-ble/tree/patched) of [`joule-ble`](https://github.com/arcsur/joule-ble).
 
 ---
 

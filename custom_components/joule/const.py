@@ -50,6 +50,11 @@ CONF_LIMIT_HIGH_TEMP = "limit_high_temperatures"
 KEEP_COOKING = "keep_cooking"
 HOLD = "hold"
 
+# The Joule shows its own light again after this time. The longest time is not a
+# safety limit: it is what fits in the message (about 49 days).
+DEFAULT_LIGHT_SECONDS = 10
+MAX_LIGHT_SECONDS = (2**32 - 1) // 1000
+
 # Bluetooth GATT Service UUIDs
 UUID_CHEFSTEP_STREAM_SERVICE = "700b4321-9836-4383-a2b2-31a9098d1473"
 UUID_BREVILLE_SERVICE = "c6f2d9e3-49e7-4125-9014-bfc6d669ff00"

@@ -495,14 +495,14 @@ def _setup_stubs() -> None:
 
 _setup_stubs()
 
-from custom_components.joule.patched_client import PatchedJouleClient
+from joule_ble import JouleClient
 from joule_ble import CookState, ErrorState, JouleState
 
 
 @pytest.fixture
 def mock_joule_client():
     """Create a configured mock JouleClient."""
-    client = MagicMock(spec=PatchedJouleClient)
+    client = MagicMock(spec=JouleClient)
     client.is_connected = True
     client.has_live_data = True
     client._callbacks = []

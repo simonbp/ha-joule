@@ -9,7 +9,7 @@ from joule_ble.client import joule_pb2 as pb
 import custom_components.joule.coordinator as coo
 from custom_components.joule.reports import RunningCook
 from custom_components.joule.sensor import JouleTimeWithoutPowerSensor
-from tests.test_local_patch import env  # noqa: F401
+from tests.test_connection import env  # noqa: F401
 from tests.test_reports import mem, settled, start, until  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
 

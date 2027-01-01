@@ -7,7 +7,7 @@
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/simonbp/ha-joule/issues",
-  "requirements": ["joule-ble==1.0.3"],
+  "requirements": ["https://github.com/simonbp/joule-ble/archive/6c4265b93562475e128698ed3d51e54b25fe989b.zip#joule-ble==1.0.3.post1+simonbp"],
   "version": "1.0.4+local20",
   "bluetooth": [
     {

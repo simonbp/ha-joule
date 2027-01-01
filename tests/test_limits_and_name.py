@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from joule_ble.client import joule_pb2 as pb
-import custom_components.joule.ask as ask
+import joule_ble.requests as requests
 from custom_components.joule.climate import JouleClimate
 from custom_components.joule.config_flow import JouleOptionsFlowHandler
 from custom_components.joule.number import JouleHoldingTemperatureNumber, async_setup_entry as number_setup
@@ -13,7 +13,7 @@ from custom_components.joule.select import JouleAfterTimerSelect, async_setup_en
 from custom_components.joule.sensor import JoulePressureSensor
 from custom_components.joule.text import JouleNameText
 from tests.test_joule_timer import program  # noqa: F401
-from tests.test_local_patch import FakeJoule, env  # noqa: F401
+from tests.test_connection import FakeJoule, env  # noqa: F401
 from tests.test_reports import mem, start, until  # noqa: F401
 from tests.test_restart import Saved, dial, updates  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
@@ -72,7 +72,7 @@ async def test_the_limit_is_asked_before_a_hot_start(env, mem, high, program):
 
 
 async def test_no_answer_stops_only_a_hot_start(env, mem, high, program, monkeypatch):
-    monkeypatch.setattr(ask, "ASK_TIMEOUT", 0.1); high("silent"); co, j = await start(env)
+    monkeypatch.setattr(requests, "REQUEST_TIMEOUT", 0.1); high("silent"); co, j = await start(env)
     with pytest.raises(HomeAssistantError, match="did not start"):
         await co.async_start_cook(target_temp_c=95.0, cook_time_minutes=60)
     assert not program["starts"]

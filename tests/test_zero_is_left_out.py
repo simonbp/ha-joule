@@ -11,7 +11,7 @@ import custom_components.joule as integration
 import custom_components.joule.sensor as se
 from custom_components.joule.services import _get_coordinator
 from tests.test_joule_timer import begin, program  # noqa: F401
-from tests.test_local_patch import FakeJoule, env, make, ready  # noqa: F401
+from tests.test_connection import FakeJoule, env, make, ready  # noqa: F401
 from tests.test_reports import mem, start, until  # noqa: F401
 from tests.test_restart import dial  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
@@ -25,16 +25,16 @@ def reading(c, **k):
 def test_off_without_a_step_ends_the_cook():
     c = make(); s = c.state
     reading(c, programStep=pb.COOK, timeRemaining=600); s.target_temp_c, s.cook_time_seconds = 46.1, 900
-    c.timer_in_joule = True; assert s.is_cooking
+    c._joule_has_cook_time = True; assert s.is_cooking
     reading(c)
     assert s.program_step == CookState.IDLE and s.time_remaining_seconds is None
     assert s.target_temp_c is None and s.cook_time_seconds is None
-    assert not (c.timer_in_joule or c.timer_started or c.waiting_cook_time)
+    assert not (c._joule_has_cook_time or c.timer_started or c.pending_cook_time_seconds)
 
 
 @pytest.mark.parametrize("ago,runs", [(1, True), (6, False)])
 def test_an_off_reading_just_after_a_start_is_old_news(ago, runs):
-    c = make(); c._state.program_step = CookState.PRE_HEATING; c._started_at = time.monotonic() - ago
+    c = make(); c._state.program_step = CookState.PRE_HEATING; c._ignore_idle_until = time.monotonic() + 5 - ago
     reading(c); assert c.state.is_cooking is runs
 
 
@@ -56,8 +56,8 @@ def test_a_turbo_reading_is_not_changed():
 
 async def test_a_failed_login_keeps_the_cook_time(env):
     c, j = await ready(env); c._state.program_step = CookState.WAITING_FOR_FOOD; c._pending_cook_time_seconds = 900
-    await c.disconnect(); assert c.waiting_cook_time == 900
-    c._state.program_step = CookState.IDLE; await c.disconnect(); assert c.waiting_cook_time == 0
+    await c.disconnect(); assert c.pending_cook_time_seconds == 900
+    c._state.program_step = CookState.IDLE; await c.disconnect(); assert c.pending_cook_time_seconds == 0
 
 
 async def test_stop_does_not_wait_for_pairing(env, mem, program):

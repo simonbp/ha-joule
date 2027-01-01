@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import homeassistant.util.dt as dt_util
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
     ClimateEntity,
@@ -17,7 +18,6 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
-import homeassistant.util.dt as dt_util
 
 from .const import (
     DEFAULT_TARGET_TEMP_C,

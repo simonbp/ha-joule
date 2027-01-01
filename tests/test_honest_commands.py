@@ -8,11 +8,11 @@ from homeassistant.exceptions import HomeAssistantError
 from joule_ble import CookState, JouleConnectionError, JouleTimeoutError
 from joule_ble.client import joule_pb2 as pb
 import custom_components.joule.coordinator as coo
-import custom_components.joule.patched_client as pc
+import joule_ble.client as jc
 import custom_components.joule.sensor as se
 from custom_components.joule.binary_sensor import BINARY_SENSOR_DESCRIPTIONS, JouleBinarySensor
 from tests.test_joule_timer import begin, program  # noqa: F401
-from tests.test_local_patch import FakeJoule, env, ready  # noqa: F401
+from tests.test_connection import FakeJoule, env, ready  # noqa: F401
 from tests.test_reports import mem, start, until  # noqa: F401
 from tests.test_restart import dial  # noqa: F401
 from tests.test_wifi import joule as wifi_joule  # noqa: F401
@@ -99,11 +99,11 @@ async def test_automatic_timer_tries_again_and_then_says_so(env, mem, program, n
 
 async def test_drops_a_frozen_link_again_if_the_first_try_fails(env, mem, monkeypatch):
     co, j = await start(env); c = co.client
-    for k, v in dict(FEED_CHECK_INTERVAL=0.01, FEED_RESTART_AFTER=0.02, FEED_DROP_AFTER=0.04).items():
-        monkeypatch.setattr(pc, k, v)
+    for k, v in dict(CHEFSTEPS_FEED_CHECK_INTERVAL=0.01, CHEFSTEPS_FEED_RESTART_AFTER=0.02, CHEFSTEPS_FEED_DROP_AFTER=0.04).items():
+        monkeypatch.setattr(jc, k, v)
     c._client.disconnect = AsyncMock(side_effect=TimeoutError()); link = c._client
-    monkeypatch.setattr(pc.PatchedJouleClient, "_handle_circulator_data_point", lambda self, dp: None)
-    c._start_watchdog(); await until(lambda: link.disconnect.await_count >= 3)
+    monkeypatch.setattr(jc.JouleClient, "_handle_circulator_data_point", lambda self, dp: None)
+    c._start_feed_watch(); await until(lambda: link.disconnect.await_count >= 3)
     await co.async_unload()
 
 

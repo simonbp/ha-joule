@@ -9,7 +9,7 @@ import joule_ble.client as lib
 from custom_components.joule import button
 from custom_components.joule.const import DOMAIN
 from custom_components.joule.diagnostics import async_get_config_entry_diagnostics
-from tests.test_local_patch import FakeJoule, coord, env, make  # noqa: F401
+from tests.test_connection import FakeJoule, coord, env, make  # noqa: F401
 
 
 @pytest.fixture

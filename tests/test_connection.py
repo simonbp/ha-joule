@@ -7,7 +7,6 @@ from bleak.backends.device import BLEDevice
 import joule_ble.client as lib
 from joule_ble import CookState, JouleCommandError, JouleConnectionError, JouleState
 from joule_ble.client import joule_pb2 as pb
-import custom_components.joule.patched_client as pc
 from custom_components.joule.climate import JouleClimate, JouleTargetData
 from custom_components.joule.coordinator import JouleDataUpdateCoordinator
 
@@ -108,9 +107,9 @@ class FakeJoule:
 
 @pytest.fixture
 def env(monkeypatch):
-    for k, v in dict(FEED_RESTART_AFTER=0.2, FEED_DROP_AFTER=0.6, FEED_STALE_AFTER=0.7,
-                     FEED_CHECK_INTERVAL=0.03, FEED_WAIT_FOR_POINT=0.3).items():
-        monkeypatch.setattr(pc, k, v)
+    for k, v in dict(CHEFSTEPS_FEED_RESTART_AFTER=0.2, CHEFSTEPS_FEED_DROP_AFTER=0.6, CHEFSTEPS_FEED_STALE_AFTER=0.7,
+                     CHEFSTEPS_FEED_CHECK_INTERVAL=0.03, CHEFSTEPS_FEED_WAIT=0.3).items():
+        monkeypatch.setattr(lib, k, v)
     fakes = []
 
     async def establish(_cls, _dev, _name, disconnected_callback=None, **_kw):
@@ -119,12 +118,12 @@ def env(monkeypatch):
         return fakes[-1]
 
     monkeypatch.setattr(lib, "establish_connection", establish)
-    monkeypatch.setattr(pc.PatchedJouleClient, "identify", AsyncMock())
+    monkeypatch.setattr(lib.JouleClient, "identify", AsyncMock())
     return fakes
 
 
 def make():
-    return pc.PatchedJouleClient(BLEDevice("AA:BB:CC:DD:EE:FF", "Joule", None))
+    return lib.JouleClient(BLEDevice("AA:BB:CC:DD:EE:FF", "Joule", None))
 
 
 async def ready(env):
@@ -159,7 +158,7 @@ async def test_dead_feed_drops_link_and_keeps_target(env):
     j.revives = False; j.freeze(); await asyncio.sleep(1.0)
     assert not c.is_connected and j.feed_starts == 2
     assert c.state.target_temp_c == 46.1 and c._pending_cook_time_seconds == 3600
-    assert c._watchdog_task is None or c._watchdog_task.done()
+    assert c._feed_watch_task is None or c._feed_watch_task.done()
     await c.connect(); await asyncio.sleep(0.1)
     assert c.has_live_data and c.latest_feed_id == env[-1].feed_id
     await c.disconnect()
@@ -192,7 +191,7 @@ async def test_other_errors_are_not_retried(env, monkeypatch):
     c, j = await ready(env)
     cmd = AsyncMock(side_effect=JouleCommandError("x", result_code=3))
     with pytest.raises(JouleCommandError):
-        await c._retry_if_feed_ended(cmd)
+        await c._retry_on_new_feed(cmd)
     assert cmd.await_count == 1
     await c.disconnect()
 

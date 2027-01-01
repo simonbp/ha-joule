@@ -19,18 +19,21 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import homeassistant.util.dt as dt_util
-from joule_ble import CookState, JouleConnectionError, JouleState
-from joule_ble.client import joule_pb2 as pb
+from joule_ble import (
+    CookState,
+    JouleClient,
+    JouleConnectionError,
+    JouleInterruptedError,
+    JouleNotSupportedError,
+    JouleState,
+)
+from joule_ble.proto import joule_pb2 as pb
 
-from .ask import NOT_SUPPORTED, JouleInterrupted, OneQuestion
-from .const import MAX_TEMP_NOT_TOLD_C, MIN_TEMP_C
+from .const import MAX_TEMP_NOT_TOLD_C
 from .last_restart import LastRestart
-
-if TYPE_CHECKING:
-    from .patched_client import PatchedJouleClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +46,6 @@ AFTER_INTERRUPTION = 10.0
 TRIES = 3
 DAY = 86400.0
 HOUR = 3600.0
-COUNTERS_TIMEOUT = 25.0  # 34 counters, one every 0.25 s
 CLOCK_MARGIN = 5.0  # seconds
 SAME_COOK = 30.0  # seconds between two readings of the same start time
 POWER_LOSS = "power_loss"
@@ -88,12 +90,6 @@ class RunningCook:
     timer_in_joule: bool = False
 
 
-def _request(name: str) -> Any:
-    msg = pb.StreamMessage()
-    getattr(msg, name).SetInParent()
-    return msg
-
-
 def _same(old: datetime | None, new: datetime | None) -> datetime | None:
     """Keep the old time if the new one differs only by rounding."""
     if old and new and abs((new - old).total_seconds()) <= CLOCK_MARGIN:
@@ -105,7 +101,7 @@ class Reports:
     """What the Joule told, and when to ask again. None means: can't tell."""
 
     def __init__(
-        self, client: PatchedJouleClient, on_change: Callable[[], None]
+        self, client: JouleClient, on_change: Callable[[], None]
     ) -> None:
         """Initialize."""
         self._client = client
@@ -181,8 +177,8 @@ class Reports:
         if client.is_breville_profile or not client.has_live_data:
             return
         now = time.monotonic()
-        if client.joule_clock:
-            self.last_restart.update(dt_util.utcnow(), client.joule_clock)
+        if (clock := client.clock_age):
+            self.last_restart.update(dt_util.utcnow(), clock[0])
         running = state.is_cooking
         new_link = client._client is not self._link
         if new_link:
@@ -223,7 +219,7 @@ class Reports:
         self._had_error = state.has_error
         self._keep_cook(state)
 
-        if now - self._link_at < SETTLE or client.check_running:
+        if now - self._link_at < SETTLE or client.requests_running:
             return
         if self._task and not self._task.done():
             return
@@ -256,7 +252,7 @@ class Reports:
                     state.cook_time_seconds,
                     state.target_temp_c,
                     started,
-                    client.timer_in_joule,
+                    client.joule_has_cook_time,
                 )
         elif kept is not None and started is not None:
             if (
@@ -269,13 +265,15 @@ class Reports:
                 self.running_cook = None
                 return
             _LOGGER.info("The cook time is known again after a restart")
-            waiting = not (
-                client.timer_started
-                or state.time_remaining_seconds
-                or self.cook.get("food_added")
-            )
             client.resume_cook(
-                kept.seconds, kept.target_temp_c, kept.timer_in_joule, waiting
+                kept.seconds,
+                kept.target_temp_c,
+                joule_has_cook_time=kept.timer_in_joule,
+                timer_started=bool(
+                    client.timer_started
+                    or state.time_remaining_seconds
+                    or self.cook.get("food_added")
+                ),
             )
 
     def _note_moments(self, state: JouleState, now: float) -> None:
@@ -306,7 +304,7 @@ class Reports:
             if name in self._due:
                 return  # planned again meanwhile
             now = time.monotonic()
-            if isinstance(err, JouleInterrupted):
+            if isinstance(err, JouleInterruptedError):
                 self._due[name] = now + AFTER_INTERRUPTION
                 return
             tries = self._tries[name] = self._tries.get(name, 0) + 1
@@ -329,54 +327,29 @@ class Reports:
             self._asking = None
         self._on_change()
 
-    async def _one(self, request: str, reply: str, **kwargs: Any) -> list[Any]:
-        return await self._client.run_questions(
-            OneQuestion(
-                self._client, _request(request), reply, background=True, **kwargs
-            )
-        )
-
     async def _read_limit(self) -> None:
         """Read the highest temperature, without getting in the way."""
         await self.read_limit(background=True)
 
     async def read_limit(self, background: bool = False) -> None:
-        """Ask the Joule for its highest temperature.
-
-        It is lower high above the sea, because water boils sooner there.
-        """
-        question = OneQuestion(
-            self._client,
-            _request("getLimitsRequest"),
-            "getLimitsReply",
-            while_running=True,
-            background=background,
-        )
+        """Read the highest temperature that the Joule accepts."""
         try:
-            reply = (await self._client.run_questions(question))[-1]
-        except JouleConnectionError as err:
-            if str(err) != NOT_SUPPORTED:
-                raise
+            self.max_temp_c = await self._client.get_max_temperature(background)
+        except JouleNotSupportedError:
             self.max_temp_c = MAX_TEMP_NOT_TOLD_C  # old firmware
-            return
-        if reply.result != pb.CS_SUCCESS or not MIN_TEMP_C < reply.maxTemp <= 100.0:
-            raise JouleConnectionError(
-                f"The Joule gave no usable limit (code {reply.result})"
-            )
-        self.max_temp_c = reply.maxTemp
 
     # Times. The Joule's clock counts milliseconds since it got power, so only
     # differences are used: how long ago something happened.
 
     def _age(self, stamp: int) -> float | None:
         """Return how many seconds ago this was, or None if nobody can tell."""
-        clock = self._client.joule_clock
-        if not stamp or not clock:
+        if not stamp or not (clock := self._client.clock_age):
             return None
-        since = (clock - stamp) % CLOCK_WRAP
+        clock_ms, seconds_ago = clock
+        since = (clock_ms - stamp) % CLOCK_WRAP
         if since > CLOCK_WRAP - CLOCK_MARGIN * 1000:
             since = 0  # a moment newer than the latest reading
-        return since / 1000 + time.monotonic() - self._client.joule_clock_at
+        return since / 1000 + seconds_ago
 
     @staticmethod
     def _at(age: float | None) -> datetime | None:
@@ -390,10 +363,10 @@ class Reports:
         The Joule keeps one stop, and wipes it when a cook starts or when Home
         Assistant stops it. So a stop that is new here is the latest.
         """
-        reply = (await self._one("listRecentEventsRequest", "listRecentEventsReply"))[-1]
+        reply = await self._client.get_last_stop(background=True)
         _LOGGER.debug("Joule last stop: %s", str(reply).replace("\n", " "))
         event = None
-        if reply.eventType != pb.NO_EVENT:
+        if reply is not None:
             event = (
                 reply.eventType,
                 reply.eventReason,
@@ -401,7 +374,7 @@ class Reports:
                 reply.feedId,
                 reply.sequenceNumber,
             )
-        if event is not None and event != self._last_event:
+        if reply is not None and event != self._last_event:
             self._last_event = event
             self.stop_is_current = True
             self.stop_reason = REASONS.get(reply.eventReason, OTHER_REASON)
@@ -423,7 +396,7 @@ class Reports:
     async def _stop_moment(self, after_start: int) -> datetime | None:
         """Return when it stopped. The Joule counts that from the cook's start."""
         try:
-            times = await self._ask_cook_times()
+            times = await self._client.get_cook_times(background=True)
         except JouleConnectionError:
             return None
         age = self._age(times.programStartedTimestamp) if times else None
@@ -447,15 +420,10 @@ class Reports:
             return None  # this does not fit together
         return min(when, back).replace(microsecond=0)
 
-    async def _ask_cook_times(self, **kwargs: Any) -> Any:
-        """Return the Joule's times for this cook, or None if it has none."""
-        reply = (await self._one("getCookEventsRequest", "getCookEventsReply", **kwargs))[-1]
-        _LOGGER.debug("Joule cook times: %s", str(reply).replace("\n", " "))
-        return reply.cookEvents if reply.result == pb.CS_SUCCESS else None
-
     async def _read_cook(self) -> None:
         """Read when this cook started, got hot, and so on."""
-        times = await self._ask_cook_times(while_running=True)
+        times = await self._client.get_cook_times(while_cooking=True, background=True)
+        _LOGGER.debug("Joule cook times: %s", str(times).replace("\n", " "))
         if times is None:
             raise JouleConnectionError("no cook times")
         new = {
@@ -471,23 +439,10 @@ class Reports:
 
     async def _read_wifi(self) -> None:
         """Read which Wi-Fi networks are saved."""
-        self.wifi = await self._client.saved_wifi(background=True)
+        self.wifi = await self._client.get_saved_wifi(background=True)
         self._due["wifi"] = time.monotonic() + DAY
 
     async def _read_counters(self) -> None:
         """Read the wear counters. All of them, or none."""
-        replies = await self._one(
-            "getUsageDataRequest", "getUsageDataReply", timeout=COUNTERS_TIMEOUT
-        )
-        if replies[-1].result != pb.CS_SUCCESS:
-            raise JouleConnectionError(f"no counters (code {replies[-1].result})")
-        self.counters = {
-            r.metric.key: (
-                r.metric.value.floatValue
-                if r.metric.value.HasField("floatValue")
-                else r.metric.value.intValue
-            )
-            for r in replies
-            if r.HasField("metric")
-        }
+        self.counters = await self._client.get_usage_data(background=True)
         self._due["counters"] = time.monotonic() + DAY

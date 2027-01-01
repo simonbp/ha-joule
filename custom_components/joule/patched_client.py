@@ -21,6 +21,7 @@ from collections import deque
 from typing import Any
 
 from joule_ble import (
+    JouleAuthenticationError,
     JouleClient,
     JouleCommandError,
     JouleConnectionError,
@@ -68,6 +69,7 @@ class PatchedJouleClient(JouleClient):
         self.joule_clock: int | None = None  # its own idea of the time
         self.joule_clock_at = 0.0  # when we heard that
         self.readings_received = 0
+        self.login_refusals = 0  # in a row
         self.timer_in_joule = False  # the Joule has the cook time of this cook
         self._offer_cook_time = False
         self._started_at = 0.0
@@ -83,17 +85,27 @@ class PatchedJouleClient(JouleClient):
     async def authenticate(self, *args: Any, **kwargs: Any) -> bool:
         """Log in. If the Joule doesn't answer, try once more on a new stream."""
         try:
-            return await super().authenticate(*args, **kwargs)
+            return await self._login(*args, **kwargs)
         except JouleTimeoutError:
             if self._is_breville_profile or not self.is_connected:
                 raise
         _LOGGER.warning("The Joule did not answer the login; trying once more")
         self._use_new_handle()
         try:
-            return await super().authenticate(*args, **kwargs)
+            return await self._login(*args, **kwargs)
         except JouleTimeoutError:
             self._login_timed_out = True
             raise
+
+    async def _login(self, *args: Any, **kwargs: Any) -> bool:
+        """Log in, and count how often the Joule refuses our key."""
+        try:
+            result = await super().authenticate(*args, **kwargs)
+        except JouleAuthenticationError:
+            self.login_refusals += 1
+            raise
+        self.login_refusals = 0
+        return result
 
     async def identify(self) -> Any:
         """Identify, unless the login just failed: the link is no use then."""

@@ -11,6 +11,9 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 - **Target temperature:** The temperature of the last cook is the default for the next one. You can change it until the timer ends. A change does not end the timer.
 - **Cook time:** The Joule gets the cook time at the start and runs the timer itself. If Home Assistant stops, press **Food added** when it is back. If the Joule refuses the cook time at the start, Home Assistant keeps it until you add food.
 - **Restart:** A button restarts the Joule, as if you unplug it for a moment. It does not work during a cook.
+- **Last restart:** A sensor shows when the Joule last got power or restarted.
+- **Connected:** A sensor shows if Home Assistant can reach the Joule. It is useful for an alert.
+- **Pair again:** If the Joule refuses the saved key two times in a row, Home Assistant asks you to pair it again. Your settings stay.
 - **Saved Wi-Fi:** A sensor shows how many networks the Joule has saved. `joule.forget_wifi` can erase them. Then you can control the Joule only over Bluetooth. You cannot undo this. To use Wi-Fi again, set it up in the Breville app.
 - **Light:** `joule.display_light` shows a color for the time you choose (10 seconds by default). A new color replaces the old one. To end a light early, use `joule.cancel_light` or press the top button once. Then the Joule shows its own light again.
 - **Wear counters:** There are nine diagnostic sensors. They are off by default.
@@ -27,6 +30,7 @@ This is a changed copy of [arcsur/ha-joule](https://github.com/arcsur/ha-joule) 
 - We have not seen an automatic low-water stop with this version. Do not rely on it for safety.
 - Home Assistant can restart after the timer ends, while the Joule still holds the temperature. Then a "timer finished" automation can run a second time. If it restarts while the Joule waits for food, a "water is ready" automation can also run a second time.
 - If Home Assistant stops without a normal shutdown while the timer runs, it can forget the cook time. The timer continues. But you cannot change the target until the timer ends, because that would end the timer.
+- The first time that this version sees a Joule that has had power for more than 49 days, the **Last restart** time can be wrong. The clock in the Joule starts again after that time.
 - After the timer ends, the Joule holds the temperature. It does not stop by itself.
 
 The rest of this page is the original description.
@@ -108,6 +112,9 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 | **Sensor** *(Diag)* | `sensor.<name>_upper_board_temperature` | Upper PCB microcontroller temperature. |
 | **Sensor** *(Diag)* | `sensor.<name>_lower_board_temperature` | Lower PCB thermistor temperature. |
 | **Sensor** *(Diag)* | `sensor.<name>_error_severity` | Error state (`Normal`, `Soft Fault`, `Hardware Failure`). |
+| **Sensor** *(Diag)* | `sensor.<name>_last_restart` | When the Joule last got power or restarted. Original Joule only. |
+| **Sensor** *(Diag)* | `sensor.<name>_signal_strength` | Bluetooth signal strength. Off by default. Unknown if the last signal is older than 5 minutes. |
+| **Binary Sensor** *(Diag)* | `binary_sensor.<name>_connected` | On when Home Assistant can reach the Joule. |
 | **Binary Sensor** | `binary_sensor.<name>_heating` | Active when heater is warming water. |
 | **Binary Sensor** | `binary_sensor.<name>_low_water_level` | Warning when water level is below minimum intake. |
 | **Binary Sensor** | `binary_sensor.<name>_motor_fault` | Warning if circulator motor is stalled or blocked. |

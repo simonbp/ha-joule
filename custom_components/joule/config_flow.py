@@ -270,6 +270,41 @@ class JouleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
+        """The Joule refuses our key, for example after a factory reset."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Pair again. All entities and settings stay."""
+        entry_id = self.context["entry_id"]
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            coordinator = self.hass.data.get(DOMAIN, {}).get(entry_id)
+            try:
+                if coordinator is None:
+                    errors["base"] = "cannot_connect"
+                elif await coordinator.async_pair():
+                    return self.async_abort(reason="reauth_successful")
+                else:
+                    errors["base"] = "pairing_timeout"
+            except (JouleTimeoutError, JouleAuthenticationError):
+                errors["base"] = "pairing_timeout"
+            except (JouleConnectionError, TimeoutError):
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected error while pairing again")
+                errors["base"] = "unknown"
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            description_placeholders={
+                "name": entry.data.get("name", DEFAULT_NAME) if entry else DEFAULT_NAME
+            },
+            errors=errors,
+        )
+
     @staticmethod
     @callback
     def async_get_options_flow(

@@ -1,11 +1,16 @@
 """The Joule keeps the cook time itself, and a new target must not end the timer."""
 import asyncio
+from datetime import timedelta
+from unittest.mock import MagicMock
 
+import homeassistant.util.dt as dt_util
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from joule_ble import CookState, JouleCommandError
 from joule_ble.client import joule_pb2 as pb
 import custom_components.joule.patched_client as pc
+from custom_components.joule.last_restart import CLOCK_WRAP, LastRestart
+from custom_components.joule.sensor import JouleLastRestartSensor
 from tests.test_local_patch import FakeJoule, env, ready  # noqa: F401
 from tests.test_reports import mem, start, until  # noqa: F401
 from tests.test_restart import Saved, dial  # noqa: F401
@@ -137,3 +142,64 @@ async def test_old_cook_time_is_forgotten_when_off(env, mem, program, monkeypatc
     assert co.data.program_step == CookState.COOKING
     await co.async_unload()
 
+
+# Last restart
+
+
+def test_last_restart_is_steady_and_survives_the_clock_wrap():
+    now = dt_util.utcnow(); k = LastRestart(); k.update(now, 1_000_000); first = k.time
+    for s in range(1, 50):
+        k.update(now + timedelta(seconds=s * 60 + s % 3), 1_000_000 + s * 60_000)
+    assert k.time == first
+    later = now + CLOCK_WRAP - timedelta(milliseconds=1_000_000) + timedelta(minutes=5)
+    k.update(later, 300_000); assert k.time == first  # the clock went around
+    k.update(later + timedelta(hours=1), 120_000); assert k.time > later  # a real restart
+
+
+def test_last_restart_follows_slow_clocks():
+    now = dt_util.utcnow(); k = LastRestart(); k.update(now, 0); first = k.time
+    for h in range(1, 24 * 30):  # 50 parts per million, for a month: over 2 minutes
+        k.update(now + timedelta(hours=h), int(h * 3_600_000 * 0.99995))
+    assert k.time == first
+
+
+async def test_last_restart_sensor_restores(env, mem):
+    co, j = await start(env); await until(lambda: co.reports.last_restart.time)
+    s = JouleLastRestartSensor(co, MagicMock(data={"address": "a"})); shown = s.native_value
+    saved = Saved(s.extra_restore_state_data.as_dict())
+    co.reports.last_restart = LastRestart()
+    s._test_extra = saved; await s.async_added_to_hass(); assert s.native_value == shown
+    for bad in ({}, {"time": None, "latest": None}):
+        co.reports.last_restart = LastRestart(); s._test_extra = Saved(bad)
+        await s.async_added_to_hass(); assert s.native_value is None
+    await co.async_unload()
+
+
+# Login refused
+
+
+@pytest.mark.parametrize("result,count", [(pb.CS_ERROR_FORBIDDEN, 1), (pb.CS_SUCCESS, 0), (None, 0)])
+async def test_refused_key_is_counted(env, result, count, monkeypatch):
+    c, j = await ready(env)
+
+    async def send(msg, **kw):
+        if result is None:
+            raise pc.JouleTimeoutError("silent")
+        r = pb.StreamMessage(); r.submitKeyReply.result = result; return r
+
+    monkeypatch.setattr(c, "_send_message", send)
+    try:
+        await c.authenticate(secret_key=b"x")
+    except Exception:  # noqa: BLE001
+        pass
+    assert c.login_refusals == count
+    await c.disconnect()
+
+
+async def test_pair_prompt_after_two_refusals(env, mem):
+    co, j = await start(env); reauth = co.entry.async_start_reauth = MagicMock()
+    for refusals in (0, 1, 2):
+        co.client.login_refusals = refusals; await co.client._client.disconnect()
+        await co.async_ensure_connected()
+        assert reauth.called == (refusals == 2)
+    await co.async_unload()

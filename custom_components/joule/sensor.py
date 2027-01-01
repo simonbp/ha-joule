@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
 import homeassistant.util.dt as dt_util
+from homeassistant.components import bluetooth
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -16,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfTemperature,
     UnitOfTime,
@@ -23,12 +26,15 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from joule_ble import CookState, ErrorState, JouleModel
 
 from .const import DOMAIN
 from .coordinator import JouleDataUpdateCoordinator
 from .entity import JouleEntity
 from .reports import COOK_TIMES, STOP_OPTIONS, pb
+
+SIGNAL_MAX_AGE = 300.0  # seconds
 
 # Wear counters. Off unless you turn them on. Names say what was counted.
 COUNTERS: dict[str, int] = {
@@ -162,9 +168,11 @@ async def async_setup_entry(
         JouleSensor(coordinator, entry, desc) for desc in descriptions
     ]
     entities.append(JouleCookFinishTimeSensor(coordinator, entry))
+    entities.append(JouleSignalSensor(coordinator, entry))
     if not is_breville:
         entities.append(JouleStopReasonSensor(coordinator, entry))
         entities.append(JouleStopTimeSensor(coordinator, entry))
+        entities.append(JouleLastRestartSensor(coordinator, entry))
         entities.append(JouleSavedWifiSensor(coordinator, entry))
         entities.extend(
             JouleCookTimeSensor(coordinator, entry, key) for key in COOK_TIMES
@@ -312,6 +320,86 @@ class JouleStopTimeSensor(JouleReportSensor):
     def native_value(self) -> datetime | None:
         """Return the time."""
         return self.coordinator.reports.stop_time
+
+
+class JouleRestartData(ExtraStoredData):
+    """The last restart of the Joule, kept across restarts."""
+
+    def __init__(self, time: datetime | None, latest: datetime | None) -> None:
+        """Initialize the stored data."""
+        self.time = time
+        self.latest = latest
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the stored data."""
+        return {
+            "time": self.time.isoformat() if self.time else None,
+            "latest": self.latest.isoformat() if self.latest else None,
+        }
+
+
+class JouleLastRestartSensor(JouleReportSensor, RestoreEntity):
+    """When the Joule last got power or restarted."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry, "last_restart")
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last known time."""
+        await super().async_added_to_hass()
+        if (extra := await self.async_get_last_extra_data()) is None:
+            return
+        data = extra.as_dict()
+        if not data.get("time") or not data.get("latest"):
+            return
+        times = [dt_util.parse_datetime(data[key]) for key in ("time", "latest")]
+        if all(when and when.tzinfo for when in times):
+            self.coordinator.reports.last_restart.restore(*times)
+
+    @property
+    def extra_restore_state_data(self) -> JouleRestartData:
+        """Save the time."""
+        known = self.coordinator.reports.last_restart
+        return JouleRestartData(known.time, known.latest)
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the time."""
+        return self.coordinator.reports.last_restart.time
+
+
+class JouleSignalSensor(JouleEntity, SensorEntity):
+    """Bluetooth signal strength. Unknown if the last signal is old."""
+
+    _attr_translation_key = "signal_strength"
+    _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.data['address']}_signal_strength"
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the strength of a recent signal."""
+        info = bluetooth.async_last_service_info(
+            self.hass, self.coordinator.address, connectable=True
+        )
+        if info is None or time.monotonic() - info.time > SIGNAL_MAX_AGE:
+            return None
+        return info.rssi
 
 
 class JouleCookTimeSensor(JouleReportSensor):

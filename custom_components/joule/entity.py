@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from joule_ble import JouleModel
@@ -34,6 +35,7 @@ class JouleEntity(CoordinatorEntity[JouleDataUpdateCoordinator]):
         is_breville = is_turbo(coordinator, entry)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.data["address"])},
+            connections={(CONNECTION_BLUETOOTH, entry.data["address"])},
             name=entry.data.get("name", "Joule"),
             manufacturer="Breville" if is_breville else "ChefSteps",
             model=entry.data.get(

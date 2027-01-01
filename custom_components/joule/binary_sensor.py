@@ -46,10 +46,38 @@ async def async_setup_entry(
     coordinator: JouleDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
         [
-            JouleBinarySensor(coordinator, entry, desc)
-            for desc in BINARY_SENSOR_DESCRIPTIONS
+            JouleConnectedSensor(coordinator, entry),
+            *(
+                JouleBinarySensor(coordinator, entry, desc)
+                for desc in BINARY_SENSOR_DESCRIPTIONS
+            ),
         ]
     )
+
+
+class JouleConnectedSensor(JouleEntity, BinarySensorEntity):
+    """Whether we can reach the Joule. It also works when we can't."""
+
+    _attr_translation_key = "connected"
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.data['address']}_connected"
+
+    @property
+    def available(self) -> bool:
+        """Always available: no contact is a clear answer here."""
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        """Return True if readings arrive, or if it rests and is in range."""
+        return self.coordinator.available
 
 
 class JouleBinarySensor(JouleEntity, BinarySensorEntity):

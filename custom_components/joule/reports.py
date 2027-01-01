@@ -25,6 +25,7 @@ from joule_ble import CookState, JouleConnectionError, JouleState
 from joule_ble.client import joule_pb2 as pb
 
 from .ask import JouleInterrupted, OneQuestion
+from .last_restart import LastRestart
 
 if TYPE_CHECKING:
     from .patched_client import PatchedJouleClient
@@ -112,6 +113,7 @@ class Reports:
         self.wifi: dict[str, Any] | None = None
         self.counters: dict[int, float] = {}
         self.counters_wanted: set[str] = set()
+        self.last_restart = LastRestart()
 
         self._link: Any = None
         self._link_at = 0.0
@@ -160,6 +162,8 @@ class Reports:
         if client.is_breville_profile or not client.has_live_data:
             return
         now = time.monotonic()
+        if client.joule_clock:
+            self.last_restart.update(dt_util.utcnow(), client.joule_clock)
         running = state.is_cooking
         new_link = client._client is not self._link
         if new_link:

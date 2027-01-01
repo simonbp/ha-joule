@@ -60,6 +60,7 @@ FAULT_TEXT = {
 CAUSE_WAIT = 10.0  # seconds; then warn without a cause
 RESTART_WAIT = 60.0  # seconds for the Joule to come back after a restart
 RESTART_PAUSE = 2.0
+REFUSALS_BEFORE_PAIRING = 2  # one could be a mistake
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -513,6 +514,14 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             if self._unloaded:
                 # Unloaded while connecting: don't leave a connection behind.
                 await self.client.disconnect()
+                return
+            if (
+                not self.client.is_breville_profile
+                and self.client.login_refusals >= REFUSALS_BEFORE_PAIRING
+            ):
+                if self.client.login_refusals == REFUSALS_BEFORE_PAIRING:
+                    _LOGGER.warning("The Joule refuses our key. Pair it again")
+                self.entry.async_start_reauth(self.hass)
 
     async def async_start_cook(
         self,
@@ -657,8 +666,8 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             "Unplug it for 10 seconds, then plug it in."
         )
 
-    async def async_pair(self, timeout: float = 30.0) -> None:
-        """Initiate physical button pairing / key exchange with the Joule."""
+    async def async_pair(self, timeout: float = 30.0) -> bool:
+        """Pair with the top button. Return True if we got a key."""
         await self.async_ensure_connected()
         _LOGGER.info(
             "Starting key exchange with Joule (%s). Please press the top button on Joule within %ds to confirm proximity.",
@@ -678,6 +687,8 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
                 "Successfully paired with Joule (%s) and saved authentication key to config entry",
                 self.address,
             )
+            return True
+        return False
 
     @callback
     def async_set_auto_start_timer(self, enabled: bool) -> None:

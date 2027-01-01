@@ -87,6 +87,7 @@ def _setup_stubs() -> None:
     ha_const.ATTR_DEVICE_ID = "device_id"
     ha_const.ATTR_ENTITY_ID = "entity_id"
     ha_const.PERCENTAGE = "%"
+    ha_const.SIGNAL_STRENGTH_DECIBELS_MILLIWATT = "dBm"
     ha_const.REVOLUTIONS_PER_MINUTE = "rpm"
     ha_const.UnitOfTemperature = UnitOfTemperature
     ha_const.UnitOfTime = UnitOfTime
@@ -218,6 +219,7 @@ def _setup_stubs() -> None:
     ha_bt.async_register_callback = MagicMock(return_value=lambda: None)
     ha_bt.async_ble_device_from_address = MagicMock(return_value=None)
     ha_bt.async_discovered_service_info = MagicMock(return_value=[])
+    ha_bt.async_last_service_info = MagicMock(return_value=None)
     ha_bt.async_address_present = MagicMock(return_value=True)
     ha_bt.async_track_unavailable = MagicMock(return_value=lambda: None)
     ha_comp.bluetooth = ha_bt
@@ -301,6 +303,7 @@ def _setup_stubs() -> None:
     # homeassistant.helpers.device_registry
     ha_dr = ModuleType("homeassistant.helpers.device_registry")
     ha_dr.async_get = MagicMock()
+    ha_dr.CONNECTION_BLUETOOTH = "bluetooth"
     sys.modules["homeassistant.helpers.device_registry"] = ha_dr
 
     # homeassistant.helpers.entity_registry
@@ -376,6 +379,7 @@ def _setup_stubs() -> None:
         ENUM = "enum"
         DURATION = "duration"
         TIMESTAMP = "timestamp"
+        SIGNAL_STRENGTH = "signal_strength"
 
     class SensorStateClass(StrEnum):
         MEASUREMENT = "measurement"
@@ -398,6 +402,7 @@ def _setup_stubs() -> None:
         pass
 
     class BinarySensorDeviceClass(StrEnum):
+        CONNECTIVITY = "connectivity"
         PROBLEM = "problem"
         RUNNING = "running"
 

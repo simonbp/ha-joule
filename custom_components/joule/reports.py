@@ -44,6 +44,7 @@ HOUR = 3600.0
 COUNTERS_TIMEOUT = 25.0  # 34 counters, one every 0.25 s
 CLOCK_MARGIN = 5.0  # seconds
 SAME_COOK = 30.0  # seconds between two readings of the same start time
+POWER_LOSS = "power_loss"
 CLOCK_WRAP = 2**32  # its clock counts milliseconds since power-up
 
 STOPPED_BY_HA = "home_assistant"
@@ -54,7 +55,7 @@ REASONS = {
     pb.LOW_WATER_LEVEL: "low_water",
     pb.TIPPED_OVER: "tipped_over",
     pb.OVERHEATING: "overheating",
-    pb.POWER_LOSS: "power_loss",
+    pb.POWER_LOSS: POWER_LOSS,
     pb.STUCK_MOTOR: "stuck_motor",
     pb.BAD_MOTOR: "bad_motor",
     pb.BAD_HEATER: "bad_heater",
@@ -129,6 +130,8 @@ class Reports:
         self.stop_is_current = False  # nothing has started since that stop
         self._stopped_by_us = False
         self.running_cook: RunningCook | None = None  # saved across restarts
+        self._cook_start: datetime | None = None  # of the latest cook
+        self._seen_running: datetime | None = None
 
         self._due: dict[str, float] = {"wifi": 0.0, "counters": 0.0}
         self._tries: dict[str, int] = {}
@@ -138,6 +141,19 @@ class Reports:
     def finding_cause(self) -> bool:
         """Return True while we still have to ask why it stopped."""
         return "stop" in self._due or self._asking == "stop"
+
+    @property
+    def time_without_power(self) -> timedelta | None:
+        """Return how long the power was off, if that ended the last cook."""
+        back = self.last_restart.time
+        if (
+            self.stop_reason != POWER_LOSS
+            or not self.stop_is_current
+            or self.stop_time is None
+            or back is None
+        ):
+            return None
+        return max(back - self.stop_time, timedelta(0))
 
     def note_stop_command(self) -> None:
         """Home Assistant stopped the Joule. The Joule doesn't record that."""
@@ -175,8 +191,10 @@ class Reports:
             self._due.pop("stop", None)
             self._stop_seen = False
             self.stop_is_current = False
+            self._seen_running = dt_util.utcnow()
             if not self._running:
                 self.cook = {}
+                self._cook_start = None
                 self._stopped_by_us = False
                 self._remaining = None
             elif not new_link:
@@ -222,6 +240,10 @@ class Reports:
         """
         client, kept = self._client, self.running_cook
         started = self.cook.get("cook_started")
+        if started is not None and state.is_cooking:
+            self._cook_start = started
+        elif kept is not None and kept.started is not None and self._cook_start is None:
+            self._cook_start = kept.started  # from before a restart
         if not state.is_cooking or self.cook.get("cook_finished"):
             self.running_cook = None
         elif state.cook_time_seconds:
@@ -350,7 +372,9 @@ class Reports:
             self._last_event = event
             self.stop_is_current = True
             self.stop_reason = REASONS.get(reply.eventReason, OTHER_REASON)
-            if not self._stop_seen or self.stop_time is None:
+            if self.stop_reason == POWER_LOSS:
+                self.stop_time = self._power_loss_moment(reply.eventTimestamp)
+            elif not self._stop_seen or self.stop_time is None:
                 self.stop_time = await self._stop_moment(reply.eventTimestamp)
             self._stop_seen = False
             return
@@ -373,6 +397,22 @@ class Reports:
         if age is None or age < after_start / 1000 - CLOCK_MARGIN:
             return None
         return self._at(max(age - after_start / 1000, 0.0))
+
+    def _power_loss_moment(self, after_start: int) -> datetime | None:
+        """Return about when the power went off, or None if we can't tell.
+
+        The Joule forgets when the cook started, but we may know it. It saves
+        how long the cook ran about once a minute, so this can be a little early.
+        """
+        start, back = self._cook_start, self.last_restart.time
+        if start is None or back is None:
+            return None
+        when = start + timedelta(milliseconds=after_start)
+        if self._seen_running is not None:
+            when = max(when, self._seen_running)
+        if when > back + timedelta(seconds=CLOCK_MARGIN):
+            return None  # this does not fit together
+        return min(when, back).replace(microsecond=0)
 
     async def _ask_cook_times(self, **kwargs: Any) -> Any:
         """Return the Joule's times for this cook, or None if it has none."""

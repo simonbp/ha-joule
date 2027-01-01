@@ -46,7 +46,10 @@ FAULT_TEXT = {
     "low_water": "The Joule stopped because the water is low. Add water.",
     "tipped_over": "The Joule stopped because it tipped over. Stand it up in the water.",
     "overheating": "The Joule stopped because it got too hot. Unplug it. Let it cool.",
-    "power_loss": "The Joule stopped because it lost power. Check the plug.",
+    "power_loss": (
+        "The Joule stopped because it lost power. It does not start again by "
+        "itself. Check the food and the plug."
+    ),
     "stuck_motor": (
         "The Joule stopped because its motor turned too slowly. Unplug it. "
         "Clean the impeller. Then try again."
@@ -64,6 +67,15 @@ RETRY_INTERVAL = timedelta(seconds=30)
 REFUSALS_BEFORE_PAIRING = 2  # one could be a mistake
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _duration(time_off: timedelta) -> str:
+    """Return a duration in hours and minutes."""
+    hours, minutes = divmod(max(round(time_off.total_seconds() / 60), 1), 60)
+    parts = [f"{hours} h"] if hours else []
+    if minutes:
+        parts.append(f"{minutes} min")
+    return " ".join(parts)
 
 
 class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
@@ -431,6 +443,8 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             reason = self.reports.stop_reason if self.reports.stop_is_current else None
             if reason in FAULT_TEXT:
                 text = FAULT_TEXT[reason]
+                if (off := self.reports.time_without_power) is not None:
+                    text += f" The power was off for about {_duration(off)}."
             elif self._notification_active:
                 return changed
             elif low_water:

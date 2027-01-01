@@ -197,6 +197,9 @@
       "cooks_interrupted": {
         "name": "Cooks interrupted"
       },
+      "time_without_power": {
+        "name": "Time without power"
+      },
       "last_restart": {
         "name": "Last restart"
       },

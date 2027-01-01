@@ -173,6 +173,7 @@ async def async_setup_entry(
         entities.append(JouleStopReasonSensor(coordinator, entry))
         entities.append(JouleStopTimeSensor(coordinator, entry))
         entities.append(JouleLastRestartSensor(coordinator, entry))
+        entities.append(JouleTimeWithoutPowerSensor(coordinator, entry))
         entities.append(JouleSavedWifiSensor(coordinator, entry))
         entities.extend(
             JouleCookTimeSensor(coordinator, entry, key) for key in COOK_TIMES
@@ -372,6 +373,27 @@ class JouleLastRestartSensor(JouleReportSensor, RestoreEntity):
     def native_value(self) -> datetime | None:
         """Return the time."""
         return self.coordinator.reports.last_restart.time
+
+
+class JouleTimeWithoutPowerSensor(JouleReportSensor):
+    """How long the power was off, if that ended the last cook."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_suggested_display_precision = 0
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: JouleDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, entry, "time_without_power")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the minutes."""
+        off = self.coordinator.reports.time_without_power
+        return None if off is None else round(off.total_seconds() / 60, 1)
 
 
 class JouleSignalSensor(JouleEntity, SensorEntity):

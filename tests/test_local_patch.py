@@ -30,6 +30,9 @@ class FakeJoule:
         self.seq = 0
         self.step = pb.UNKNOWN
         self.commands = []
+        self.max_temp = 98.0
+        self.name = "Joule"
+        self.names_sent = []
         self.task = asyncio.get_running_loop().create_task(self.pump())
         self.services = MagicMock()
         self.services.get_service = lambda u: u == lib.UUID_CHEFSTEP_STREAM_SERVICE

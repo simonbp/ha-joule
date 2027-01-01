@@ -28,6 +28,7 @@ from joule_ble import (
 from .const import (
     CONF_AUTO_START_TIMER,
     CONF_IDLE_TIMEOUT,
+    CONF_LIMIT_HIGH_TEMP,
     DEFAULT_AUTO_START_TIMER,
     DEFAULT_IDLE_TIMEOUT,
     DEFAULT_NAME,
@@ -381,10 +382,15 @@ class JouleOptionsFlowHandler(config_entries.OptionsFlow):
                 title="", data={**self._entry.options, **user_input}
             )
 
+        extra: dict[Any, Any] = {}
+        if self._coordinator and self._coordinator.has_no_pressure_sensor:
+            limited = self._entry.options.get(CONF_LIMIT_HIGH_TEMP, True)
+            extra[vol.Optional(CONF_LIMIT_HIGH_TEMP, default=limited)] = bool
         return self.async_show_form(
             step_id="settings",
             data_schema=vol.Schema(
                 {
+                    **extra,
                     vol.Optional(
                         CONF_AUTO_START_TIMER,
                         default=self._entry.options.get(

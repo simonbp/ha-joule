@@ -108,7 +108,7 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 
 | Platform | Entity Name | Description |
 | :--- | :--- | :--- |
-| **Climate** | `climate.<name>_circulator` | Main dial for target temperature and start / stop. |
+| **Climate** | `climate.<name>_circulator` | Main dial for target temperature and start / stop. The highest temperature is what the Joule allows where you are. |
 | **Sensor** | `sensor.<name>_water_temperature` | Live water temperature (°C). |
 | **Sensor** | `sensor.<name>_cook_status` | Status: `Idle`, `Preheating`, `Add Food Now`, `Cooking`, `Ready to Remove`, `Error`. |
 | **Sensor** | `sensor.<name>_cook_finish_time` | Timestamp sensor for live countdown timer. |

@@ -29,6 +29,7 @@ from joule_ble import (
 from .const import (
     CONF_AUTO_START_TIMER,
     CONF_IDLE_TIMEOUT,
+    CONF_LIMIT_HIGH_TEMP,
     CONF_TARGET_COOK_TIME,
     DEFAULT_AUTO_START_TIMER,
     DEFAULT_COOK_TIME_MINUTES,
@@ -37,6 +38,11 @@ from .const import (
     EVENT_COOK_COMPLETED,
     EVENT_LOW_WATER,
     EVENT_WATER_AT_TEMPERATURE,
+    MAX_TEMP_C,
+    MAX_TEMP_NO_PRESSURE_SENSOR_C,
+    MAX_TEMP_NOT_TOLD_C,
+    MIN_TEMP_C,
+    NO_PRESSURE_SENSOR,
 )
 from .errors import joule_errors
 from .light_show import COLORS, IDENTIFY, PATTERNS
@@ -81,6 +87,12 @@ def _duration(time_off: timedelta) -> str:
     if minutes:
         parts.append(f"{minutes} min")
     return " ".join(parts)
+
+
+def _degrees(temp_c: float) -> str:
+    """Return a temperature in both units, rounded down."""
+    fahrenheit = int(temp_c * 1.8 + 32 + 0.01)
+    return f"{int(temp_c * 10 + 0.01) / 10:g} °C ({fahrenheit} °F)"
 
 
 class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
@@ -181,6 +193,39 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         if hasattr(self.client, "state") and hasattr(self.client.state, "has_error"):
             return bool(self.client.state.has_error)
         return False
+
+    @property
+    def max_temp_c(self) -> float:
+        """Return the highest target. It can depend on the height above the sea."""
+        limit = MAX_TEMP_C
+        if self.client.is_breville_profile:
+            return limit
+        if self.reports.max_temp_c is not None:
+            limit = min(limit, self.reports.max_temp_c)
+        if self.has_no_pressure_sensor and self.entry.options.get(
+            CONF_LIMIT_HIGH_TEMP, True
+        ):
+            limit = min(limit, MAX_TEMP_NO_PRESSURE_SENSOR_C)
+        return limit
+
+    @property
+    def has_no_pressure_sensor(self) -> bool:
+        """Return True for hardware that can't tell how high it is."""
+        version = self.entry.data.get("hardware_version")
+        return str(version or "").startswith(NO_PRESSURE_SENSOR)
+
+    async def _async_check_target(self, target_temp_c: float) -> None:
+        """Refuse a target that is too high for this Joule at this place."""
+        if self.client.is_breville_profile:
+            return
+        if self.reports.max_temp_c is None and target_temp_c > MAX_TEMP_NOT_TOLD_C:
+            await self._async_wait_for_readings()
+            await self.reports.read_limit()
+        if target_temp_c > self.max_temp_c + 0.05:
+            raise HomeAssistantError(
+                f"{_degrees(target_temp_c)} is too high. The highest temperature "
+                f"for this Joule here is {_degrees(self.max_temp_c)}"
+            )
 
     @property
     def stopped_by_button(self) -> bool:
@@ -710,6 +755,7 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             if not self.client.state.is_cooking:
                 # The library would start the Joule.
                 raise HomeAssistantError("The target did not change: the Joule is off")
+            await self._async_check_target(target_temp_c)
             await self.client.set_temperature(target_temp_c)
         self.async_set_updated_data(self.client.state)
 

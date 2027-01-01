@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ASK_TIMEOUT = 8.0
 LOST = "the connection was lost"
+NOT_SUPPORTED = "not supported by this Joule"
 
 
 class JouleInterrupted(JouleConnectionError):
@@ -116,7 +117,7 @@ class Questions:
             async with asyncio.timeout(timeout or ASK_TIMEOUT):
                 await self._done.wait()
             if self._unsupported:
-                problem = "not supported by this Joule"
+                problem = NOT_SUPPORTED
         except TimeoutError:
             problem = "no answer"
         except Exception as err:  # noqa: BLE001

@@ -33,6 +33,12 @@ DEFAULT_COOK_TIME_MINUTES = 60
 DEFAULT_TARGET_TEMP_C = 56.0
 MIN_TEMP_C = 20.0
 MAX_TEMP_C = 98.0
+# Use this until the Joule has told its own highest temperature
+MAX_TEMP_NOT_TOLD_C = 90.0
+# For hardware that can't measure the air pressure: water can boil above this
+MAX_TEMP_NO_PRESSURE_SENSOR_C = 92.0
+NO_PRESSURE_SENSOR = "JC"  # how those hardware versions start
+CONF_LIMIT_HIGH_TEMP = "limit_high_temperatures"
 
 # Bluetooth GATT Service UUIDs
 UUID_CHEFSTEP_STREAM_SERVICE = "700b4321-9836-4383-a2b2-31a9098d1473"

@@ -50,7 +50,11 @@
         "title": "Joule Configuration Options",
         "data": {
           "auto_start_timer": "Auto-start timer when water reaches temperature",
-          "idle_timeout": "Idle disconnect timeout (seconds, 0 to disable)"
+          "idle_timeout": "Idle disconnect timeout (seconds, 0 to disable)",
+          "limit_high_temperatures": "Limit high temperatures"
+        },
+        "data_description": {
+          "limit_high_temperatures": "This Joule can't measure its altitude. Water boils below the highest setting if you live above 3000 ft (914 m). Turn this off only if you live lower."
         }
       },
       "wifi": {

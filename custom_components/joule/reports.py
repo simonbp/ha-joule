@@ -2,6 +2,7 @@
 
 - Why it last stopped: soon after each stop, because it keeps only the latest.
 - The times of the current cook: while it runs, because it forgets them after.
+- Its highest temperature: after each connection.
 - The saved Wi-Fi networks: once a day, while it is off.
 - The wear counters: once a day, while it is off, and only if somebody has
   turned on one of those sensors. This is the only reading that depends on
@@ -24,7 +25,8 @@ import homeassistant.util.dt as dt_util
 from joule_ble import CookState, JouleConnectionError, JouleState
 from joule_ble.client import joule_pb2 as pb
 
-from .ask import JouleInterrupted, OneQuestion
+from .ask import NOT_SUPPORTED, JouleInterrupted, OneQuestion
+from .const import MAX_TEMP_NOT_TOLD_C, MIN_TEMP_C
 from .last_restart import LastRestart
 
 if TYPE_CHECKING:
@@ -114,6 +116,7 @@ class Reports:
         self.wifi: dict[str, Any] | None = None
         self.counters: dict[int, float] = {}
         self.counters_wanted: set[str] = set()
+        self.max_temp_c: float | None = None  # it depends on the air pressure
         self.last_restart = LastRestart()
 
         self._link: Any = None
@@ -186,6 +189,7 @@ class Reports:
             self._link = client._client
             self._link_at = now
             self._plan("cook" if running else "stop", now)
+            self._plan("limit", now)
 
         if running:
             self._due.pop("stop", None)
@@ -223,10 +227,10 @@ class Reports:
             return
         if self._task and not self._task.done():
             return
-        for name in ("stop", "cook", "wifi", "counters"):
+        for name in ("stop", "cook", "limit", "wifi", "counters"):
             if self._due.get(name, now + 1) > now:
                 continue
-            if running != (name == "cook"):
+            if name != "limit" and running != (name == "cook"):
                 continue
             if name == "counters" and not self.counters_wanted:
                 continue
@@ -331,6 +335,35 @@ class Reports:
                 self._client, _request(request), reply, background=True, **kwargs
             )
         )
+
+    async def _read_limit(self) -> None:
+        """Read the highest temperature, without getting in the way."""
+        await self.read_limit(background=True)
+
+    async def read_limit(self, background: bool = False) -> None:
+        """Ask the Joule for its highest temperature.
+
+        It is lower high above the sea, because water boils sooner there.
+        """
+        question = OneQuestion(
+            self._client,
+            _request("getLimitsRequest"),
+            "getLimitsReply",
+            while_running=True,
+            background=background,
+        )
+        try:
+            reply = (await self._client.run_questions(question))[-1]
+        except JouleConnectionError as err:
+            if str(err) != NOT_SUPPORTED:
+                raise
+            self.max_temp_c = MAX_TEMP_NOT_TOLD_C  # old firmware
+            return
+        if reply.result != pb.CS_SUCCESS or not MIN_TEMP_C < reply.maxTemp <= 100.0:
+            raise JouleConnectionError(
+                f"The Joule gave no usable limit (code {reply.result})"
+            )
+        self.max_temp_c = reply.maxTemp
 
     # Times. The Joule's clock counts milliseconds since it got power, so only
     # differences are used: how long ago something happened.

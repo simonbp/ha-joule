@@ -156,7 +156,6 @@ class PatchedJouleClient(JouleClient):
         if msg.HasField("startProgramRequest"):
             self.timer_in_joule = False
             if self._offer_cook_time and self._pending_cook_time_seconds > 0:
-                program = msg.startProgramRequest.circulatorProgram
                 program.programType = joule_pb2.AUTOMATIC
                 program.cookTime = self._pending_cook_time_seconds
                 self.timer_in_joule = True

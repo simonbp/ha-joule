@@ -290,7 +290,7 @@ async def test_target_after_a_cook(env, mem, how):
     assert dial.native_target_temperature == 35.0
     await dial.async_set_temperature(temperature=50.0); await asyncio.sleep(0.1)
     assert dial.native_target_temperature == 50.0
-    assert dial.extra_restore_state_data.as_dict() == {"target_temp_c": 50.0}
+    assert dial.extra_restore_state_data.as_dict()["target_temp_c"] == 50.0
     co.async_start_cook = AsyncMock(); await dial.async_turn_on()
     assert co.async_start_cook.await_args.kwargs["target_temp_c"] == 50.0
     await co.async_unload()

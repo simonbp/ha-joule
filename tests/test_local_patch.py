@@ -224,7 +224,7 @@ async def test_unload_while_connecting_leaves_nothing(env):
 
 async def test_target_survives_reload():
     def ent(extra, step, target=None):
-        co = MagicMock(); co.data = JouleState(program_step=step, target_temp_c=target)
+        co = MagicMock(is_holding=False); co.data = JouleState(program_step=step, target_temp_c=target)
         co.is_cooking = step != CookState.IDLE
         x = JouleClimate(co, MagicMock(data={"address": "a"})); x._test_extra = extra
         return x
@@ -238,7 +238,7 @@ async def test_target_survives_reload():
 
 async def test_new_target_after_a_restart_during_a_cook():
     """After a restart the client has no target. A new one must still be sent."""
-    co = MagicMock(); co.data = JouleState(program_step=CookState.COOKING, target_temp_c=None)
+    co = MagicMock(is_holding=False); co.data = JouleState(program_step=CookState.COOKING, target_temp_c=None)
     co.is_cooking = True; co.async_set_temperature = AsyncMock()
     d = JouleClimate(co, MagicMock(data={"address": "a"})); d.async_write_ha_state = MagicMock()
     d._test_extra = JouleTargetData(46.1); await d.async_added_to_hass()

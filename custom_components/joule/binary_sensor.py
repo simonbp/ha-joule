@@ -106,6 +106,6 @@ class JouleBinarySensor(JouleEntity, BinarySensorEntity):
         if key == "motor_fault":
             return self.coordinator.data.motor_fault
         if key == "heating":
-            return self.coordinator.data.is_heating
+            return self.coordinator.is_heating
 
         return False

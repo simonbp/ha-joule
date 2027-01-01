@@ -47,8 +47,8 @@ start_cook:
     holding_temperature:
       name: Holding Temperature
       description: >-
-        Temperature in Celsius to hold after the cook. Not tested: we don't
-        know yet if a Joule does this. It can keep the cook temperature.
+        Temperature in Celsius to hold after the timer ends. Without it, an
+        original Joule keeps the cook temperature. Not tested on a Joule Turbo.
       default: 0
       example: 50.0
       selector:

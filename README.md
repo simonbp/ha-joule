@@ -132,6 +132,8 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 | **Button** | `button.<name>_clear_error` | Clears soft errors / faults. |
 | **Button** | `button.<name>_restart` | Restarts the Joule. Not during a cook. Original Joule only. |
 | **Number** | `number.<name>_target_cook_time` | Desired cook timer duration in minutes. |
+| **Number** | `number.<name>_holding_temperature` | Temperature to hold after the timer. Original Joule only. |
+| **Select** | `select.<name>_after_the_timer` | Keep cooking, or hold another temperature. Choose it before the start. It goes back to "Keep cooking" when the cook ends. Original Joule only. |
 | **Text** *(Config)* | `text.<name>_joule_name` | The name saved in the Joule, up to 10 characters. A change also renames the device here. Original Joule only. |
 | **Switch** | `switch.<name>_auto_start_timer_when_at_temp` | Automatically start cook timer once water reaches temp. |
 
@@ -140,7 +142,7 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 ## Custom Services
 
 ### `joule.start_cook`
-Starts a cook with a temperature and a cook time. `delayed_start` and `holding_temperature` are not tested on a real Joule yet. The Joule can start to heat at once, so stay with it if you try them.
+Starts a cook with a temperature and a cook time. With `holding_temperature`, an original Joule changes to that temperature when the timer ends. An original Joule can't wait before it heats, so the action refuses `delayed_start`. Neither is tested on a Joule Turbo.
 
 ```yaml
 service: joule.start_cook

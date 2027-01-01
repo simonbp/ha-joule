@@ -245,6 +245,9 @@
     "number": {
       "target_cook_time": {
         "name": "Target Cook Time"
+      },
+      "holding_temperature": {
+        "name": "Holding temperature"
       }
     },
     "switch": {
@@ -255,6 +258,15 @@
     "text": {
       "joule_name": {
         "name": "Joule name"
+      }
+    },
+    "select": {
+      "after_timer": {
+        "name": "After the timer",
+        "state": {
+          "keep_cooking": "Keep cooking",
+          "hold": "Hold another temperature"
+        }
       }
     }
   },

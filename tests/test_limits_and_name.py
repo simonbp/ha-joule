@@ -8,6 +8,8 @@ from joule_ble.client import joule_pb2 as pb
 import custom_components.joule.ask as ask
 from custom_components.joule.climate import JouleClimate
 from custom_components.joule.config_flow import JouleOptionsFlowHandler
+from custom_components.joule.number import JouleHoldingTemperatureNumber, async_setup_entry as number_setup
+from custom_components.joule.select import JouleAfterTimerSelect, async_setup_entry as select_setup
 from custom_components.joule.sensor import JoulePressureSensor
 from custom_components.joule.text import JouleNameText
 from tests.test_joule_timer import program  # noqa: F401
@@ -181,19 +183,32 @@ async def test_air_pressure(env, mem, monkeypatch):
 
 # --- holding temperature and delayed start -----------------------------------
 
-async def test_a_start_carries_the_holding_temperature(env, mem, program):
-    co, j = await start(env)
-    await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90, holding_temp_c=55.0)
-    p = program["starts"][-1]
-    assert (round(p.holdingTemperature, 1), p.cookTime, p.programType) == (55.0, 5400, pb.AUTOMATIC)
-    await co.async_stop_cook(); await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90)
-    p = program["starts"][-1]; assert not p.HasField("delayedStart") and not p.HasField("holdingTemperature")
-    await co.async_unload()
+@pytest.fixture
+def kept(env, mem, program):
+    """Save the options for real, as Home Assistant does."""
+    async def begin(options=None):
+        co, j = await start(env, options)
+        co.hass.config_entries.async_update_entry = lambda entry, options: setattr(entry, "options", options)
+        co.after_timer, co.holding_temp_c = co.entry.options.get("after_timer", "keep_cooking"), co.entry.options.get("holding_temperature", 60.0)
+        return co, j, await dial(co)
+    return begin
 
 
 async def heating(co):
     await until(lambda: co.is_cooking)
     await asyncio.sleep(0.1)  # some readings
+
+
+async def test_a_start_carries_the_holding_temperature(kept, program):
+    co, j, d = await kept()
+    await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90, holding_temp_c=55.0)
+    p = program["starts"][-1]
+    assert (round(p.holdingTemperature, 1), p.cookTime, p.programType) == (55.0, 5400, pb.AUTOMATIC)
+    assert co.after_timer == "hold" and co.running_holding_temp_c == 55.0  # the choice shows what was sent
+    await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90)
+    p = program["starts"][-1]; assert not p.HasField("delayedStart") and not p.HasField("holdingTemperature")
+    assert co.after_timer == "keep_cooking" and co.running_holding_temp_c is None
+    await co.async_unload()
 
 
 async def test_the_original_joule_refuses_to_wait(env, mem, program):
@@ -210,11 +225,72 @@ async def test_delay_does_not_stop_a_running_cook(env, mem, program):
     assert len(program["starts"]) == 1 and co.is_cooking; await co.async_unload()
 
 
-@pytest.mark.parametrize("extra", [{"holding_temp_c": 55.0}])
-async def test_a_refused_program_is_not_started_without_them(env, mem, program, extra):
+async def test_the_dial_uses_the_choice(kept, program):
+    co, j, d = await kept()
+    number, select = JouleHoldingTemperatureNumber(co, d.entry), JouleAfterTimerSelect(co, d.entry)
+    assert select.current_option == "keep_cooking" and number.native_value == 60.0
+    await number.async_set_native_value(48.0)
+    await d.async_set_hvac_mode("heat"); assert not program["starts"][-1].HasField("holdingTemperature")
+    await co.async_stop_cook(); await until(lambda: not co.is_cooking)
+    await select.async_select_option("hold")
+    await d.async_set_hvac_mode("heat"); assert round(program["starts"][-1].holdingTemperature, 1) == 48.0
+    await heating(co)
+    for change in (select.async_select_option("keep_cooking"), number.async_set_native_value(50.0)):
+        with pytest.raises(HomeAssistantError, match="before the start"):
+            await change
+    assert select.current_option == "hold" and number.native_value == 48.0
+    await co.async_unload()
+
+
+async def test_the_choice_ends_with_the_cook(kept, program):
+    co, j, d = await kept({"after_timer": "hold", "holding_temperature": 48.0})
+    await asyncio.sleep(0.1); assert co.after_timer == "hold"  # chosen, not started yet
+    await d.async_set_hvac_mode("heat"); await heating(co); assert co.after_timer == "hold"
+    await co.async_stop_cook(); await until(lambda: co.after_timer == "keep_cooking")
+    assert co.holding_temp_c == 48.0 and not co.chosen_holding_temp_c
+    await d.async_set_hvac_mode("heat"); assert not program["starts"][-1].HasField("holdingTemperature")
+    await co.async_unload()
+
+
+async def test_a_cook_that_ended_unseen_clears_the_choice(kept):
+    co, j, d = await kept({"after_timer": "hold", "holding_temperature": 48.0, "hold_sent": True})
+    await until(lambda: co.after_timer == "keep_cooking"); await co.async_unload()
+
+
+async def test_a_refused_start_keeps_the_choice(kept, program):
+    program["refuse"] = pb.CS_ERROR_INVALID_PARAM
+    co, j, d = await kept({"after_timer": "hold", "holding_temperature": 48.0})
+    with pytest.raises(HomeAssistantError, match="did not start"):
+        await d.async_set_hvac_mode("heat")
+    assert len(program["starts"]) == 1 and not co.is_cooking  # not started without it
+    await asyncio.sleep(0.1); assert co.after_timer == "hold"; await co.async_unload()
+
+
+@pytest.mark.parametrize("sent,shown", [(True, 48.0), (False, None)])
+async def test_what_it_shows_while_it_holds(env, mem, kept, program, sent, shown):
+    """Also after a restart. If somebody else started it, we can't tell the temperature."""
+    co, j, d = await kept({"after_timer": "hold", "holding_temperature": 48.0, "hold_sent": sent})
+    co._save_after_timer(sent=sent); j.step = pb.WAIT_FOR_REMOVE_FOOD; await heating(co)
+    co.entry.options = {**co.entry.options, "hold_sent": sent}
+    assert d.hvac_mode == "heat" and d.hvac_action == "heating" and d.native_target_temperature == shown
+    with pytest.raises(HomeAssistantError, match="timer has ended"):
+        await co.async_set_temperature(50.0)
+    assert not program["updates"]; await co.async_unload()
+
+
+async def test_a_turbo_has_no_choice(env, mem):
+    co, j = await start(env); add = MagicMock(); hass = MagicMock(data={"joule": {"e": co}})
+    for model, count in (("Joule Turbo", 0), ("Original Joule", 1)):
+        entry = MagicMock(entry_id="e", data={"address": "a", "model": model}); add.reset_mock()
+        await select_setup(hass, entry, add); assert add.call_count == count
+        await number_setup(hass, entry, add); assert len(add.call_args.args[0]) == 1 + count
+    await co.async_unload()
+
+
+async def test_a_refused_holding_program_is_not_started_without_it(env, mem, program):
     program["refuse"] = pb.CS_ERROR_INVALID_PARAM; co, j = await start(env)
     with pytest.raises(HomeAssistantError, match="did not start"):
-        await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90, **extra)
+        await co.async_start_cook(target_temp_c=60.0, cook_time_minutes=90, holding_temp_c=55.0)
     assert len(program["starts"]) == 1 and not co.is_cooking; await co.async_unload()
 
 

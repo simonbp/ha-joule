@@ -27,17 +27,23 @@ from joule_ble import (
 )
 
 from .const import (
+    CONF_AFTER_TIMER,
     CONF_AUTO_START_TIMER,
+    CONF_HOLD_SENT,
+    CONF_HOLDING_TEMP,
     CONF_IDLE_TIMEOUT,
     CONF_LIMIT_HIGH_TEMP,
     CONF_TARGET_COOK_TIME,
     DEFAULT_AUTO_START_TIMER,
     DEFAULT_COOK_TIME_MINUTES,
+    DEFAULT_HOLDING_TEMP_C,
     DEFAULT_IDLE_TIMEOUT,
     DOMAIN,
     EVENT_COOK_COMPLETED,
     EVENT_LOW_WATER,
     EVENT_WATER_AT_TEMPERATURE,
+    HOLD,
+    KEEP_COOKING,
     MAX_TEMP_C,
     MAX_TEMP_NO_PRESSURE_SENSOR_C,
     MAX_TEMP_NOT_TOLD_C,
@@ -122,6 +128,10 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self.target_cook_time_minutes: int = int(
             entry.options.get(CONF_TARGET_COOK_TIME, DEFAULT_COOK_TIME_MINUTES)
         )
+        self.after_timer: str = entry.options.get(CONF_AFTER_TIMER, KEEP_COOKING)
+        self.holding_temp_c: float = entry.options.get(
+            CONF_HOLDING_TEMP, DEFAULT_HOLDING_TEMP_C
+        )
         self.auto_start_timer: bool = entry.options.get(
             CONF_AUTO_START_TIMER, DEFAULT_AUTO_START_TIMER
         )
@@ -184,6 +194,37 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         if hasattr(self.client, "state") and hasattr(self.client.state, "is_cooking"):
             return bool(self.client.state.is_cooking)
         return False
+
+    @property
+    def is_holding(self) -> bool:
+        """Return True if the original Joule holds another temperature now.
+
+        Without a holding temperature it stays in "cooking" after the timer.
+        """
+        return bool(
+            self.data
+            and self.data.program_step == CookState.WAITING_FOR_REMOVE_FOOD
+            and not self.client.is_breville_profile
+        )
+
+    @property
+    def is_heating(self) -> bool:
+        """Return True while the Joule warms the water or keeps it warm."""
+        return bool(self.data and (self.data.is_heating or self.is_holding))
+
+    @property
+    def chosen_holding_temp_c(self) -> float:
+        """Return what to hold after the timer, or 0 to keep cooking."""
+        if self.after_timer != HOLD or self.client.is_breville_profile:
+            return 0.0
+        return self.holding_temp_c
+
+    @property
+    def running_holding_temp_c(self) -> float | None:
+        """Return what the Joule holds now, or None if we did not choose it."""
+        if self.entry.options.get(CONF_HOLD_SENT):
+            return self.holding_temp_c
+        return None
 
     @property
     def has_error(self) -> bool:
@@ -497,6 +538,14 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
 
         self._remaining_before = bool(state.time_remaining_seconds)
 
+        if (
+            self.entry.options.get(CONF_HOLD_SENT)
+            and self.client.has_live_data
+            and not state.is_cooking
+        ):
+            # That cook is over. The next one must not cool down by surprise.
+            self._save_holding(0.0)
+
         # 3. Manage idle disconnect timeout
         if not state.is_cooking:
             self._schedule_idle_disconnect()
@@ -748,6 +797,8 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             delayed_start_seconds=delayed_start_minutes * 60,
             holding_temp_c=holding_temp_c,
         )
+        if not self.client.is_breville_profile:
+            self._save_holding(holding_temp_c)
         self.async_set_updated_data(self.client.state)
 
     async def async_set_temperature(self, target_temp_c: float) -> None:
@@ -757,6 +808,11 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
             if not self.client.state.is_cooking:
                 # The library would start the Joule.
                 raise HomeAssistantError("The target did not change: the Joule is off")
+            if self.is_holding:
+                raise HomeAssistantError(
+                    "The target did not change: the timer has ended, and the Joule "
+                    "holds the temperature from the start of the cook"
+                )
             await self._async_check_target(target_temp_c)
             await self.client.set_temperature(target_temp_c)
         self.async_set_updated_data(self.client.state)
@@ -922,6 +978,43 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
     def async_set_target_cook_time(self, minutes: int) -> None:
         """Update target cook time setting."""
         self.target_cook_time_minutes = minutes
+
+    @callback
+    def async_choose_after_timer(
+        self, after_timer: str | None = None, holding_temp_c: float | None = None
+    ) -> None:
+        """Choose what the next cook does when its timer ends."""
+        if self.is_cooking:
+            raise HomeAssistantError(
+                "Choose this before the start. The Joule can't change it while it cooks"
+            )
+        if after_timer is not None:
+            self.after_timer = after_timer
+        if holding_temp_c is not None:
+            self.holding_temp_c = holding_temp_c
+        self._save_after_timer(sent=False)
+
+    @callback
+    def _save_holding(self, holding_temp_c: float) -> None:
+        """Make the choice show what the Joule got with the start."""
+        self.after_timer = HOLD if holding_temp_c else KEEP_COOKING
+        if holding_temp_c:
+            self.holding_temp_c = holding_temp_c
+        self._save_after_timer(sent=bool(holding_temp_c))
+
+    @callback
+    def _save_after_timer(self, *, sent: bool) -> None:
+        """Save the choice, so that a restart of Home Assistant keeps it."""
+        self.hass.config_entries.async_update_entry(
+            self.entry,
+            options={
+                **self.entry.options,
+                CONF_AFTER_TIMER: self.after_timer,
+                CONF_HOLDING_TEMP: self.holding_temp_c,
+                CONF_HOLD_SENT: sent,
+            },
+        )
+        self.async_update_listeners()
 
     async def async_unload(self) -> None:
         """Clean up coordinator on integration unload."""

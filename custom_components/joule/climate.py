@@ -181,7 +181,7 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
             return None
         if not self.coordinator.is_cooking:
             return HVACAction.OFF
-        if self.coordinator.data and self.coordinator.data.is_heating:
+        if self.coordinator.is_heating:
             return HVACAction.HEATING
         return HVACAction.IDLE
 
@@ -195,6 +195,8 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
     @property
     def native_target_temperature(self) -> float | None:
         """Return the target setpoint temperature."""
+        if self.coordinator.is_holding:
+            return self.coordinator.running_holding_temp_c
         if (running := self._running_target) is not None:
             return running
         if self.coordinator.is_cooking and not self._target_known:
@@ -225,6 +227,7 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
             await self.coordinator.async_start_cook(
                 target_temp_c=target_temp,
                 cook_time_minutes=self.coordinator.target_cook_time_minutes,
+                holding_temp_c=self.coordinator.chosen_holding_temp_c,
             )
         self.async_write_ha_state()
 
@@ -236,6 +239,7 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
             await self.coordinator.async_start_cook(
                 target_temp_c=self._attr_native_target_temperature,
                 cook_time_minutes=self.coordinator.target_cook_time_minutes,
+                holding_temp_c=self.coordinator.chosen_holding_temp_c,
             )
         elif hvac_mode == HVACMode.OFF:
             await self.coordinator.async_stop_cook()

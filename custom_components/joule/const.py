@@ -15,6 +15,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SWITCH,
     Platform.TEXT,
 ]
@@ -23,6 +24,9 @@ PLATFORMS: list[Platform] = [
 CONF_AUTO_START_TIMER = "auto_start_timer"
 CONF_TARGET_COOK_TIME = "target_cook_time"
 CONF_IDLE_TIMEOUT = "idle_timeout"
+CONF_AFTER_TIMER = "after_timer"
+CONF_HOLDING_TEMP = "holding_temperature"
+CONF_HOLD_SENT = "hold_sent"  # the cook that runs now got it
 CONF_AUTH_SECRET = "auth_secret"
 CONF_AUTH_TOKEN = "auth_token"
 CONF_MODEL = "model"
@@ -32,6 +36,7 @@ DEFAULT_AUTO_START_TIMER = False
 DEFAULT_IDLE_TIMEOUT = 300  # 5 minutes idle before BLE disconnect
 DEFAULT_COOK_TIME_MINUTES = 60
 DEFAULT_TARGET_TEMP_C = 56.0
+DEFAULT_HOLDING_TEMP_C = 60.0
 MIN_TEMP_C = 20.0
 MAX_TEMP_C = 98.0
 # Use this until the Joule has told its own highest temperature
@@ -40,6 +45,10 @@ MAX_TEMP_NOT_TOLD_C = 90.0
 MAX_TEMP_NO_PRESSURE_SENSOR_C = 92.0
 NO_PRESSURE_SENSOR = "JC"  # how those hardware versions start
 CONF_LIMIT_HIGH_TEMP = "limit_high_temperatures"
+
+# What the original Joule does when its timer ends
+KEEP_COOKING = "keep_cooking"
+HOLD = "hold"
 
 # Bluetooth GATT Service UUIDs
 UUID_CHEFSTEP_STREAM_SERVICE = "700b4321-9836-4383-a2b2-31a9098d1473"

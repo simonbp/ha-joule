@@ -62,6 +62,7 @@ def _setup_stubs() -> None:
         BINARY_SENSOR = "binary_sensor"
         BUTTON = "button"
         NUMBER = "number"
+        SELECT = "select"
         SWITCH = "switch"
         TEXT = "text"
 
@@ -452,8 +453,22 @@ def _setup_stubs() -> None:
         SLIDER = "slider"
 
     ha_num.NumberEntity = NumberEntity
+    class NumberDeviceClass(StrEnum):
+        TEMPERATURE = "temperature"
+
     ha_num.NumberMode = NumberMode
+    ha_num.NumberDeviceClass = NumberDeviceClass
     sys.modules["homeassistant.components.number"] = ha_num
+
+    ha_select = ModuleType("homeassistant.components.select")
+
+    class SelectEntity:
+        @property
+        def options(self) -> list[str]:
+            return self._attr_options
+
+    ha_select.SelectEntity = SelectEntity
+    sys.modules["homeassistant.components.select"] = ha_select
 
     ha_sw = ModuleType("homeassistant.components.switch")
 

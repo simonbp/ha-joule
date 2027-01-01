@@ -76,6 +76,19 @@ class FakeJoule:
         if m.HasField("beginLiveFeed"):
             self.feed_starts += 1
             self.feeding = self.revives or self.feed_starts == 1
+        if m.HasField("getLimitsRequest") and self.max_temp != "silent":
+            r = pb.StreamMessage(); r.handle = m.handle
+            if self.max_temp is None:  # firmware that does not know the question
+                r.unhandledMessageReply.SetInParent()
+            else:
+                r.getLimitsReply.result, r.getLimitsReply.maxTemp = pb.CS_SUCCESS, self.max_temp
+            self.push(r)
+        if m.HasField("renameCirculatorRequest"):
+            new = m.renameCirculatorRequest.name; self.names_sent.append(new)
+            r = pb.StreamMessage(); r.handle = m.handle
+            r.renameCirculatorReply.result = pb.CS_ERROR_BUSY if new == "busy" else pb.CS_SUCCESS
+            r.renameCirculatorReply.name = new
+            self.push(r)
         for req, rep, step in (("stopCirculatorRequest", "stopCirculatorReply", pb.UNKNOWN),
                                ("startProgramRequest", "startProgramReply", pb.PRE_HEAT)):
             if m.HasField(req):

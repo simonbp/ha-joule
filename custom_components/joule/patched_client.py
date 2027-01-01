@@ -31,7 +31,7 @@ from joule_ble import (
 from joule_ble.client import joule_pb2
 from joule_ble.const import UUID_BREVILLE_SERVICE
 
-from .ask import JouleInterrupted, Questions
+from .ask import JouleInterrupted, OneQuestion, Questions
 from .drop_record import DropRecord
 from .light_show import CancelLight, ShowLight
 from .restart import RestartJoule
@@ -257,6 +257,19 @@ class PatchedJouleClient(JouleClient):
             self._pending_cook_time_seconds = seconds
         if self._state.target_temp_c is None:
             self._state.target_temp_c = target_temp_c
+
+    async def rename(self, name: str) -> None:
+        """Save a new name in the Joule."""
+        msg = joule_pb2.StreamMessage()
+        msg.renameCirculatorRequest.name = name
+        reply = (
+            await self.run_questions(OneQuestion(self, msg, "renameCirculatorReply"))
+        )[-1]
+        if reply.result != joule_pb2.CS_SUCCESS:
+            raise JouleCommandError(
+                f"The Joule refused the name (code {reply.result})", reply.result
+            )
+        self._device_info.name = reply.name or name
 
     async def restart(self) -> None:
         """Restart the Joule. Returns when it has dropped the link."""

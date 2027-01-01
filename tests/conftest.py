@@ -457,6 +457,15 @@ def _setup_stubs() -> None:
     ha_sw.SwitchEntity = SwitchEntity
     sys.modules["homeassistant.components.switch"] = ha_sw
 
+    ha_text = ModuleType("homeassistant.components.text")
+
+    class TextEntity:
+        def async_write_ha_state(self):
+            pass
+
+    ha_text.TextEntity = TextEntity
+    sys.modules["homeassistant.components.text"] = ha_text
+
     ha_pn = ModuleType("homeassistant.components.persistent_notification")
     ha_pn.async_create = MagicMock()
     ha_pn.async_dismiss = MagicMock()

@@ -837,6 +837,22 @@ class JouleDataUpdateCoordinator(DataUpdateCoordinator[JouleState]):
         self.reports.set_wifi(result)
         return result
 
+    async def async_rename(self, name: str) -> None:
+        """Give the Joule another name, here and in the Joule."""
+        with joule_errors("The name did not change"):
+            await self._async_wait_for_readings()
+            await self.client.rename(name)
+        old = self.entry.data.get("name")
+        self.hass.config_entries.async_update_entry(
+            self.entry,
+            data={**self.entry.data, "name": name},
+            title=name if self.entry.title == old else self.entry.title,
+        )
+        devices = dr.async_get(self.hass)
+        if device := devices.async_get_device(identifiers={(DOMAIN, self.address)}):
+            # A name that somebody gave it in Home Assistant still comes first.
+            devices.async_update_device(device.id, name=name)
+
     async def async_restart(self) -> None:
         """Restart the Joule, and wait until it sends readings again."""
         with joule_errors("Joule restart"):

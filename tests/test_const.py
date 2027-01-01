@@ -16,7 +16,7 @@ def test_constants():
     """Verify core constants."""
     assert DOMAIN == "joule"
     assert DEFAULT_NAME == "Joule"
-    assert len(PLATFORMS) == 6
+    assert len(PLATFORMS) == 7
     assert EVENT_WATER_AT_TEMPERATURE == "joule_water_at_temperature"
     assert EVENT_COOK_COMPLETED == "joule_cook_completed"
     assert EVENT_LOW_WATER == "joule_low_water"

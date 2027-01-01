@@ -248,6 +248,11 @@
       "auto_start_timer": {
         "name": "Auto-start Timer when at Temp"
       }
+    },
+    "text": {
+      "joule_name": {
+        "name": "Joule name"
+      }
     }
   },
   "device_automation": {

@@ -131,6 +131,7 @@ Then [open an issue](https://github.com/simonbp/ha-joule/issues). Give the test 
 | **Button** | `button.<name>_clear_error` | Clears soft errors / faults. |
 | **Button** | `button.<name>_restart` | Restarts the Joule. Not during a cook. Original Joule only. |
 | **Number** | `number.<name>_target_cook_time` | Desired cook timer duration in minutes. |
+| **Text** *(Config)* | `text.<name>_joule_name` | The name saved in the Joule, up to 10 characters. A change also renames the device here. Original Joule only. |
 | **Switch** | `switch.<name>_auto_start_timer_when_at_temp` | Automatically start cook timer once water reaches temp. |
 
 ---

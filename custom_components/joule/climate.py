@@ -150,14 +150,17 @@ class JouleClimate(JouleEntity, ClimateEntity, RestoreEntity):
             return
 
         target_temp = float(temp)
-        self._attr_native_target_temperature = target_temp
-        self._target_known = True
         hvac_mode = kwargs.get(ATTR_HVAC_MODE)
 
-        if self.coordinator.is_cooking:
-            if self.native_target_temperature != target_temp:
-                await self.coordinator.async_set_temperature(target_temp)
-        elif hvac_mode == HVACMode.HEAT:
+        # Compare with the target that the Joule got from us. After a restart of
+        # Home Assistant that is not known, so send the new one. Send it before
+        # we show it: if that fails, the old target stays on the screen.
+        cooking = self.coordinator.is_cooking
+        if cooking and self._running_target != target_temp:
+            await self.coordinator.async_set_temperature(target_temp)
+        self._attr_native_target_temperature = target_temp
+        self._target_known = True
+        if not cooking and hvac_mode == HVACMode.HEAT:
             await self.coordinator.async_start_cook(
                 target_temp_c=target_temp,
                 cook_time_minutes=self.coordinator.target_cook_time_minutes,

@@ -8,7 +8,7 @@ import joule_ble.client as lib
 from joule_ble import CookState, JouleCommandError, JouleConnectionError, JouleState
 from joule_ble.client import joule_pb2 as pb
 import custom_components.joule.patched_client as pc
-from custom_components.joule.climate import JouleClimate
+from custom_components.joule.climate import JouleClimate, JouleTargetData
 from custom_components.joule.coordinator import JouleDataUpdateCoordinator
 
 POINT = 0.02
@@ -216,3 +216,24 @@ async def test_target_survives_reload():
     d = ent(None, CookState.COOKING); await d.async_added_to_hass()
     assert d.native_target_temperature is None and d.extra_restore_state_data.target_temp_c is None
     i = ent(None, CookState.IDLE); assert i.native_target_temperature == 56.0
+
+
+async def test_new_target_after_a_restart_during_a_cook():
+    """After a restart the client has no target. A new one must still be sent."""
+    co = MagicMock(); co.data = JouleState(program_step=CookState.COOKING, target_temp_c=None)
+    co.is_cooking = True; co.async_set_temperature = AsyncMock()
+    d = JouleClimate(co, MagicMock(data={"address": "a"})); d.async_write_ha_state = MagicMock()
+    d._test_extra = JouleTargetData(46.1); await d.async_added_to_hass()
+    co.async_set_temperature.side_effect = JouleConnectionError("no link")
+    with pytest.raises(JouleConnectionError):
+        await d.async_set_temperature(temperature=60.0)
+    assert d.native_target_temperature == 46.1  # not sent, so not shown
+    co.async_set_temperature.side_effect = None; await d.async_set_temperature(temperature=60.0)
+    assert co.async_set_temperature.await_args.args == (60.0,) and d.native_target_temperature == 60.0
+
+
+async def test_same_target_during_a_cook_is_not_sent_again():
+    co = MagicMock(); co.data = JouleState(program_step=CookState.COOKING, target_temp_c=46.1)
+    co.is_cooking = True; co.async_set_temperature = AsyncMock()
+    d = JouleClimate(co, MagicMock(data={"address": "a"})); d.async_write_ha_state = MagicMock()
+    await d.async_set_temperature(temperature=46.1); co.async_set_temperature.assert_not_awaited()
